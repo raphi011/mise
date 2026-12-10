@@ -360,7 +360,7 @@ func TestAddTrustedOrigin(t *testing.T) {
 
 func TestFavicon(t *testing.T) {
 	res, _ := do(t, newTestServer(t, config.Config{}), newReq(t, "GET", "/favicon.ico", nil))
-	if res.StatusCode != http.StatusFound || !strings.HasPrefix(res.Header.Get("Location"), "/static/img/icon.") {
+	if res.StatusCode != http.StatusFound || !strings.HasPrefix(res.Header.Get("Location"), "/static/img/favicon.") {
 		t.Errorf("status %d -> %q", res.StatusCode, res.Header.Get("Location"))
 	}
 }

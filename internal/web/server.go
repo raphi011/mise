@@ -385,7 +385,7 @@ func (s *Server) routes(r *router) {
 	r.read(ui.StaticPrefix, ui.StaticHandler())
 	// Browsers request /favicon.ico regardless of <link rel="icon">. The
 	// target is content-hashed, so the redirect must not be cached forever.
-	r.read("/favicon.ico", http.RedirectHandler(ui.Asset("img/icon.svg"), http.StatusFound))
+	r.read("/favicon.ico", http.RedirectHandler(ui.Asset("img/favicon.ico"), http.StatusFound))
 	r.read("/manifest.webmanifest", http.HandlerFunc(manifest))
 	r.read("/sw.js", http.HandlerFunc(serviceWorker))
 
