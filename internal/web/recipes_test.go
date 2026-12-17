@@ -324,6 +324,9 @@ func TestRecipePagesWithoutJavaScript(t *testing.T) {
 	if !strings.Contains(search.body, "Ingredient matches") || !strings.Contains(search.body, "<mark>Soy</mark>") {
 		t.Errorf("search:\n%.3000s", search.body)
 	}
+	if tagged := anna.get("/recipes/search?q=asia").body; !strings.Contains(tagged, "Tag matches") || !strings.Contains(tagged, "<mark>Asia</mark>n") {
+		t.Errorf("tag search:\n%.3000s", tagged)
+	}
 	if none := anna.get("/recipes/search?q=bibimbap").body; !strings.Contains(none, "No “bibimbap” yet") || !strings.Contains(none, `href="/recipes/new"`) {
 		t.Errorf("empty search:\n%.3000s", none)
 	}

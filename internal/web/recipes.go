@@ -389,12 +389,17 @@ func (s *Server) searchView(ctx context.Context, sc store.Scoped, id *auth.Ident
 		h.Pre, h.Hit, h.Post = split(m.Name, m.Span)
 		v.Names = append(v.Names, h)
 	}
+	for _, m := range res.Tags {
+		h := ui.SearchHit{ID: m.ID.String(), Slug: m.Slug, Name: m.Name, Photo: m.Photo}
+		h.Pre, h.Hit, h.Post = split(m.Tag, m.Span)
+		v.Tags = append(v.Tags, h)
+	}
 	for _, m := range res.Ingredients {
 		h := ui.SearchHit{ID: m.ID.String(), Slug: m.Slug, Name: m.Name, Photo: m.Photo, Amount: recipes.DisplayAmount(groceries.Convert(m.Amount, sys, lang), lang)}
 		h.Pre, h.Hit, h.Post = split(m.ItemName, m.Span)
 		v.Ingredients = append(v.Ingredients, h)
 	}
-	v.Status = i18n.T(ctx, "recipes.search.status", len(v.Names), len(v.Ingredients))
+	v.Status = i18n.T(ctx, "recipes.search.status", len(v.Names), len(v.Tags), len(v.Ingredients))
 	return v, nil
 }
 

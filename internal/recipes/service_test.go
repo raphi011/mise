@@ -370,6 +370,22 @@ func TestSearch(t *testing.T) {
 		if len(res.Ingredients) != 0 {
 			t.Errorf("recipe repeated as ingredient match: %+v", res.Ingredients)
 		}
+		// Tags match like names; a recipe is listed under the first kind
+		// it matches.
+		e.create(t, Input{Name: "Dal", Tags: []string{"Vegetarian", "Weeknight"}, Ingredients: ings("1 night-shade")})
+		e.create(t, Input{Name: "Night market skewers", Tags: []string{"Weeknight"}})
+		res, _ = e.s.Search(ctx, e.sc, e.hh.Admin, "NIGHT")
+		if len(res.Names) != 1 || res.Names[0].Name != "Night market skewers" || len(res.Ingredients) != 0 {
+			t.Errorf("tag search: names %+v, ingredients %+v", res.Names, res.Ingredients)
+		}
+		if len(res.Tags) != 1 || res.Tags[0].Name != "Dal" || res.Tags[0].Tag[res.Tags[0].Span.Start:res.Tags[0].Span.End] != "night" ||
+			!slices.Equal(res.Tags[0].Card.Tags, []string{"Vegetarian", "Weeknight"}) {
+			t.Errorf("tag matches %+v", res.Tags)
+		}
+		if cards := res.Cards(); len(cards) != 2 || cards[0].Name != "Night market skewers" || cards[1].Name != "Dal" {
+			t.Errorf("cards %+v", cards)
+		}
+
 		// LIKE wildcards are literal.
 		if res, _ = e.s.Search(ctx, e.sc, e.hh.Admin, "%"); len(res.Names) != 1 {
 			t.Errorf("%% search %+v", res.Names)

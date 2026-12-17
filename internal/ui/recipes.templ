@@ -382,7 +382,7 @@ templ Search(p Page, v SearchView) {
 templ SearchResults(v SearchView) {
 	<div id="search-results" class="search-results">
 		<p class="muted" role="status">{ v.Status }</p>
-		if v.Query != "" && len(v.Names) == 0 && len(v.Ingredients) == 0 {
+		if v.Query != "" && len(v.Names) == 0 && len(v.Tags) == 0 && len(v.Ingredients) == 0 {
 			<section class="empty empty--center">
 				<span class="confirm-dialog__icon" aria-hidden="true">
 					@iconSearch(22)
@@ -393,15 +393,20 @@ templ SearchResults(v SearchView) {
 			</section>
 		}
 		if len(v.Names) > 0 {
-			@hitSection("hits-names", i18n.T(ctx, "recipes.search.names"), v.Names, false)
+			@hitSection("hits-names", i18n.T(ctx, "recipes.search.names"), v.Names, "")
+		}
+		if len(v.Tags) > 0 {
+			@hitSection("hits-tags", i18n.T(ctx, "recipes.search.tags"), v.Tags, i18n.T(ctx, "recipes.search.tagged"))
 		}
 		if len(v.Ingredients) > 0 {
-			@hitSection("hits-ingredients", i18n.T(ctx, "recipes.search.ingredients"), v.Ingredients, true)
+			@hitSection("hits-ingredients", i18n.T(ctx, "recipes.search.ingredients"), v.Ingredients, i18n.T(ctx, "recipes.search.uses"))
 		}
 	</div>
 }
 
-templ hitSection(id, title string, hits []SearchHit, ingredient bool) {
+// hitSection lists one kind of match. Name matches mark the recipe's name;
+// the others show it whole and mark what matched after lead.
+templ hitSection(id, title string, hits []SearchHit, lead string) {
 	<section class="list-group" aria-labelledby={ id }>
 		<div class="list-group__head">
 			<h2 class="section-title" id={ id }>{ title }</h2>
@@ -417,10 +422,10 @@ templ hitSection(id, title string, hits []SearchHit, ingredient bool) {
 							<span class={ tileClass(Tint(h.ID), "") } aria-hidden="true">{ Initial(h.Name) }</span>
 						}
 						<span class="list__text">
-							if ingredient {
+							if lead != "" {
 								<span class="hit__name">{ h.Name }</span>
 								<span class="muted">
-									{ i18n.T(ctx, "recipes.search.uses") }
+									{ lead }
 									@marked(h)
 									if h.Amount != "" {
 										{ " · " + h.Amount }

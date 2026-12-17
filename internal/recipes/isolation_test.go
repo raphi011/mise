@@ -86,6 +86,9 @@ func TestHouseholdIsolation(t *testing.T) {
 			if res, _ := s.Search(ctx, sc, me, "dal"); len(res.Names) != 1 || res.Names[0].ID != own.recipe.ID {
 				t.Errorf("search by name: %+v", res.Names)
 			}
+			if res, _ := s.Search(ctx, sc, me, "vegan"); len(res.Tags) != 1 || res.Tags[0].ID != own.recipe.ID {
+				t.Errorf("search by tag: %+v", res.Tags)
+			}
 			if tags, err := s.Tags(ctx, sc); err != nil || len(tags) != 2 || tags[1].Count != 1 {
 				t.Errorf("tags %+v, %v", tags, err)
 			}

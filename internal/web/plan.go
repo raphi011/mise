@@ -1072,14 +1072,7 @@ func (s *Server) pickCards(ctx context.Context, sc store.Scoped, id *auth.Identi
 	if err != nil {
 		return nil, 0, err
 	}
-	cards := make([]recipes.Card, 0, len(res.Names)+len(res.Ingredients))
-	for _, n := range res.Names {
-		cards = append(cards, n.Card)
-	}
-	for _, m := range res.Ingredients {
-		cards = append(cards, m.Card)
-	}
-	cards = slices.DeleteFunc(cards, func(c recipes.Card) bool { return c.ID == exclude })
+	cards := slices.DeleteFunc(res.Cards(), func(c recipes.Card) bool { return c.ID == exclude })
 	return cards, len(cards), nil
 }
 

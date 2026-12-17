@@ -220,18 +220,7 @@ func (s *Server) doListRecipes(ctx context.Context, q, sort string, limit int) (
 		if err != nil {
 			return out, err
 		}
-		seen := map[uuid.UUID]bool{}
-		var cards []recipes.Card
-		for _, m := range res.Names {
-			seen[m.ID] = true
-			cards = append(cards, m.Card)
-		}
-		for _, m := range res.Ingredients {
-			if !seen[m.ID] {
-				seen[m.ID] = true
-				cards = append(cards, m.Card)
-			}
-		}
+		cards := res.Cards()
 		out.Total = len(cards)
 		for _, c := range cards[:min(limit, len(cards))] {
 			out.Recipes = append(out.Recipes, cardJSON(c))

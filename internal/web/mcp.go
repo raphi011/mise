@@ -303,7 +303,7 @@ func (s *Server) mcpServer(id *auth.Identity, lang language.Tag, schemas *mcp.Sc
 			return out, err
 		})
 	addTool(s, srv, id, lang, &mcp.Tool{Name: "search_recipes", Title: "Search recipes",
-		Description: "Find recipes by name or ingredient, or list the library. Returns cards with ids; use get_recipe for ingredients and steps.",
+		Description: "Find recipes by name, tag or ingredient, or list the library. Returns cards with ids; use get_recipe for ingredients and steps.",
 		Annotations: readOnly},
 		func(ctx context.Context, in mcpSearchIn) (recipeListJSON, error) {
 			return s.doListRecipes(ctx, in.Query, in.Sort, min(max(in.Limit, 0), 200))

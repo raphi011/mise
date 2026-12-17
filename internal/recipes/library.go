@@ -297,19 +297,43 @@ type IngredientMatch struct {
 	Span     Span
 }
 
-// SearchResult holds name and ingredient matches. A recipe that matches by
-// name is not repeated among the ingredient matches.
+// TagMatch is a recipe with a tag whose name contains the search.
+type TagMatch struct {
+	Card
+	Tag  string
+	Span Span
+}
+
+// SearchResult holds name, tag and ingredient matches. A recipe is listed
+// once, under the first of them it matches.
 type SearchResult struct {
 	Names       []NameMatch
+	Tags        []TagMatch
 	Ingredients []IngredientMatch
+}
+
+// Cards are the matched recipes: by name, then tag, then ingredient.
+func (r SearchResult) Cards() []Card {
+	cards := make([]Card, 0, len(r.Names)+len(r.Tags)+len(r.Ingredients))
+	for _, m := range r.Names {
+		cards = append(cards, m.Card)
+	}
+	for _, m := range r.Tags {
+		cards = append(cards, m.Card)
+	}
+	for _, m := range r.Ingredients {
+		cards = append(cards, m.Card)
+	}
+	return cards
 }
 
 // searchLimit bounds each part of a search result.
 const searchLimit = 50
 
-// Search finds recipes whose name, or one of whose ingredients, contains
-// the query, ignoring case. Name matches rank exact, then prefix, then word
-// start, then anywhere; ingredient matches rank the same on the item name.
+// Search finds recipes whose name, or one of whose tags or ingredients,
+// contains the query, ignoring case. Name matches rank exact, then prefix,
+// then word start, then anywhere; tag and ingredient matches rank the same
+// on the tag and item name.
 func (s *Service) Search(ctx context.Context, sc store.Scoped, viewer uuid.UUID, query string) (SearchResult, error) {
 	key := groceries.NameKey(query)
 	if key == "" {
@@ -339,6 +363,36 @@ func (s *Service) Search(ctx context.Context, sc store.Scoped, viewer uuid.UUID,
 		out.Names = out.Names[:searchLimit]
 	}
 
+	seen := map[uuid.UUID]bool{}
+	var tagRows []struct {
+		cardRow
+		TagName string
+	}
+	if err := q.Select(ctx, &tagRows, `SELECT c.*, t.name AS tag_name
+		FROM (`+cardSelect+`) c
+		JOIN recipe_tags rt ON rt.household_id = ? AND rt.recipe_id = c.id
+		JOIN tags t ON t.household_id = rt.household_id AND t.id = rt.tag_id
+		WHERE t.name_key LIKE ? ESCAPE '\'
+		ORDER BY t.name_key`, viewer, hh, false, hh, like); err != nil {
+		return SearchResult{}, err
+	}
+	for _, r := range tagRows {
+		if byName[r.ID] || seen[r.ID] {
+			continue
+		}
+		seen[r.ID] = true
+		out.Tags = append(out.Tags, TagMatch{Card: r.card(), Tag: r.TagName, Span: matchSpan(r.TagName, key)})
+	}
+	slices.SortStableFunc(out.Tags, func(a, b TagMatch) int {
+		if c := cmp.Compare(rank(a.Tag, key), rank(b.Tag, key)); c != 0 {
+			return c
+		}
+		return cmp.Compare(groceries.NameKey(a.Name), groceries.NameKey(b.Name))
+	})
+	if len(out.Tags) > searchLimit {
+		out.Tags = out.Tags[:searchLimit]
+	}
+
 	var ingRows []struct {
 		cardRow
 		ItemName   string
@@ -355,7 +409,6 @@ func (s *Service) Search(ctx context.Context, sc store.Scoped, viewer uuid.UUID,
 		ORDER BY ri.position`, viewer, hh, false, hh, like); err != nil {
 		return SearchResult{}, err
 	}
-	seen := map[uuid.UUID]bool{}
 	for _, r := range ingRows {
 		if byName[r.ID] || seen[r.ID] {
 			continue
@@ -376,21 +429,18 @@ func (s *Service) Search(ctx context.Context, sc store.Scoped, viewer uuid.UUID,
 		out.Ingredients = out.Ingredients[:searchLimit]
 	}
 
-	cards := make([]Card, 0, len(out.Names)+len(out.Ingredients))
-	for _, m := range out.Names {
-		cards = append(cards, m.Card)
-	}
-	for _, m := range out.Ingredients {
-		cards = append(cards, m.Card)
-	}
+	cards := out.Cards()
 	if err := s.attachTags(ctx, sc, cards); err != nil {
 		return SearchResult{}, err
 	}
 	for i := range out.Names {
-		out.Names[i].Tags = cards[i].Tags
+		out.Names[i].Card.Tags = cards[i].Tags
+	}
+	for i := range out.Tags {
+		out.Tags[i].Card.Tags = cards[len(out.Names)+i].Tags
 	}
 	for i := range out.Ingredients {
-		out.Ingredients[i].Tags = cards[len(out.Names)+i].Tags
+		out.Ingredients[i].Card.Tags = cards[len(out.Names)+len(out.Tags)+i].Tags
 	}
 	return out, nil
 }

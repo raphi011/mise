@@ -129,6 +129,7 @@ type SearchView struct {
 	// Total counts the library, for the empty state.
 	Total       int
 	Names       []SearchHit
+	Tags        []SearchHit
 	Ingredients []SearchHit
 	// Status announces the result counts.
 	Status string
