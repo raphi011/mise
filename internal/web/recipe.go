@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"errors"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -89,9 +90,19 @@ func clampServings(servings, base int) int {
 	return servings
 }
 
+// scaledServings is clampServings for the recipe page, whose servings need
+// not be whole: they keep two decimals.
+func scaledServings(servings float64, base int) float64 {
+	servings = math.Round(servings*100) / 100
+	if !(servings > 0 && servings <= ui.MaxServings) {
+		return float64(base)
+	}
+	return servings
+}
+
 // recipeView loads a recipe's detail region for the viewer at servings. A
 // recipe that is gone renders as such.
-func (s *Server) recipeView(ctx context.Context, sc store.Scoped, id *auth.Identity, recipeID uuid.UUID, servings int) (ui.RecipeView, error) {
+func (s *Server) recipeView(ctx context.Context, sc store.Scoped, id *auth.Identity, recipeID uuid.UUID, servings float64) (ui.RecipeView, error) {
 	rec, err := s.recipes.Get(ctx, sc, recipeID, id.UserID)
 	if errors.Is(err, recipes.ErrNotFound) {
 		return ui.RecipeView{ID: recipeID.String(), Gone: true}, nil
@@ -104,11 +115,11 @@ func (s *Server) recipeView(ctx context.Context, sc store.Scoped, id *auth.Ident
 		return ui.RecipeView{}, err
 	}
 	loc := location(id)
-	servings = clampServings(servings, rec.Servings)
+	servings = scaledServings(servings, rec.Servings)
 	v := ui.RecipeView{
 		ID: rec.ID.String(), Slug: rec.Slug, Name: rec.Name, Description: rec.Description, Photo: rec.Photo,
 		Prep: minutes(ctx, rec.PrepMin), Cook: minutes(ctx, rec.CookMin),
-		Servings: servings, Base: rec.Servings,
+		Servings: servings, ServingsText: groceries.FormatQuantity(servings, i18n.Locale(ctx)), Base: rec.Servings,
 		By:     ui.Viewer{Name: rec.CreatedBy.Name, Color: rec.CreatedBy.Color},
 		ListID: st.List.ID.String(), ListName: st.List.Name,
 		Notes: rec.Notes, Favourite: rec.Favourite, Shared: rec.Shared,
@@ -145,7 +156,7 @@ func (s *Server) recipeView(ctx context.Context, sc store.Scoped, id *auth.Ident
 		return ui.RecipeView{}, err
 	}
 	sys := unitSystem(id)
-	v.Nutrition = nutritionBlock(ctx, rec.Slug, est, scaledAmounts(ctx, rec, rec.Servings, sys), false)
+	v.Nutrition = nutritionBlock(ctx, rec.Slug, est, scaledAmounts(ctx, rec, float64(rec.Servings), sys), false)
 
 	amounts := scaledAmounts(ctx, rec, servings, sys)
 	for i, ing := range rec.Ingredients {
@@ -165,7 +176,7 @@ func (s *Server) recipeView(ctx context.Context, sc store.Scoped, id *auth.Ident
 // scaledAmounts returns the display amount of each ingredient at servings
 // in the unit system sys. Amounts scale in the unit they were written in and
 // convert afterwards, so the converted unit fits the scaled quantity.
-func scaledAmounts(ctx context.Context, rec recipes.Recipe, servings int, sys groceries.System) []string {
+func scaledAmounts(ctx context.Context, rec recipes.Recipe, servings float64, sys groceries.System) []string {
 	lang := i18n.Locale(ctx)
 	amounts := make([]string, len(rec.Ingredients))
 	for i, ing := range rec.Ingredients {
@@ -265,13 +276,15 @@ func (s *Server) recipePageTarget(w http.ResponseWriter, r *http.Request) (uuid.
 	return uuid.Nil, store.Scoped{}, false
 }
 
-func servingsParam(r *http.Request, name string) int {
+// servingsParam reads servings, written with a decimal point or comma; 0
+// when missing or not a number.
+func servingsParam(r *http.Request, name string) float64 {
 	v := r.FormValue(name)
 	if r.Method != http.MethodGet {
 		v = r.PostFormValue(name)
 	}
-	n, err := strconv.Atoi(v)
-	if err != nil {
+	n, err := strconv.ParseFloat(strings.Replace(strings.TrimSpace(v), ",", ".", 1), 64)
+	if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
 		return 0
 	}
 	return n
@@ -308,7 +321,7 @@ func (s *Server) recipePage(w http.ResponseWriter, r *http.Request) {
 // respondRecipe answers a successful action on a recipe: Datastar gets the
 // viewer's region at servings and the extra patches; a plain form post is
 // redirected to the recipe.
-func (s *Server) respondRecipe(w http.ResponseWriter, r *http.Request, sc store.Scoped, recipeID uuid.UUID, servings int, extra ...patch) {
+func (s *Server) respondRecipe(w http.ResponseWriter, r *http.Request, sc store.Scoped, recipeID uuid.UUID, servings float64, extra ...patch) {
 	ctx := r.Context()
 	v, err := s.recipeView(ctx, sc, identity(r), recipeID, servings)
 	if err != nil {
@@ -377,7 +390,7 @@ func (s *Server) toggleIngredient(w http.ResponseWriter, r *http.Request) {
 		}
 		msg = toast(i18n.T(ctx, "recipes.toast.removed", t.ItemName, t.List.Name),
 			"/recipes/"+recipeID.String()+"/ingredients/restore",
-			map[string]string{"entries": strings.Join(ids, ","), "servings": strconv.Itoa(servings)})
+			map[string]string{"entries": strings.Join(ids, ","), "servings": ui.FormatServings(servings)})
 	default:
 		msg = clearToast
 	}
@@ -437,7 +450,7 @@ func (s *Server) putAllOnList(w http.ResponseWriter, r *http.Request) {
 		}
 		msg = toast(text,
 			"/recipes/"+recipeID.String()+"/ingredients/all/undo",
-			map[string]string{"entries": strings.Join(ids, ","), "servings": strconv.Itoa(servings)})
+			map[string]string{"entries": strings.Join(ids, ","), "servings": ui.FormatServings(servings)})
 	}
 	s.respondRecipe(w, r, sc, recipeID, servings, msg)
 }
@@ -545,7 +558,7 @@ func (s *Server) nutritionSheetView(ctx context.Context, sc store.Scoped, id *au
 	if err != nil {
 		return nil, err
 	}
-	n := nutritionBlock(ctx, rec.Slug, est, scaledAmounts(ctx, rec, rec.Servings, unitSystem(id)), false)
+	n := nutritionBlock(ctx, rec.Slug, est, scaledAmounts(ctx, rec, float64(rec.Servings), unitSystem(id)), false)
 	if n == nil {
 		return nil, nil
 	}
@@ -724,8 +737,8 @@ func (s *Server) recipeLive(w http.ResponseWriter, r *http.Request, sc store.Sco
 		return
 	}
 	var sig struct {
-		Servings int  `json:"servings"`
-		NutOpen  bool `json:"nutOpen"`
+		Servings float64 `json:"servings"`
+		NutOpen  bool    `json:"nutOpen"`
 	}
 	if isDatastar(r) {
 		if err := datastar.ReadSignals(r, &sig); err != nil {

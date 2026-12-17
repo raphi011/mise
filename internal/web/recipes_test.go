@@ -112,7 +112,7 @@ func TestRecipeToList(t *testing.T) {
 		benList := ben.openStream(list)
 		benList.next("ben list initial", liveDeadline, `id="groceries-live"`)
 		annaRecipe := anna.openLive("page=recipe&id=" + id + "&datastar=" + url.QueryEscape(`{"servings":4}`))
-		annaRecipe.next("anna recipe initial", liveDeadline, `id="recipe-live"`, "4 servings")
+		annaRecipe.next("anna recipe initial", liveDeadline, `id="recipe-live"`, `name="servings" type="text" inputmode="decimal" autocomplete="off" size="3" value="4"`)
 
 		// Anna puts soy sauce on the list for 4; Ben sees it scaled and
 		// tagged with the recipe.
@@ -315,6 +315,16 @@ func TestRecipePagesWithoutJavaScript(t *testing.T) {
 	if fav := ben.get("/recipes?fav=1").expect(t, "favourites", http.StatusOK); !strings.Contains(fav.body, "Sticky tofu") {
 		t.Error("favourite not shown under Favourites")
 	}
+	// Servings need not be whole, and take a decimal comma.
+	half := anna.open("/recipes/"+id+"?servings=1,5").expect(t, "decimal servings", http.StatusOK)
+	if !strings.Contains(half.body, "300 g") || !strings.Contains(half.body, `name="servings" value="1.5"`) ||
+		!strings.Contains(half.body, `?servings=0.5#ingredients`) || !strings.Contains(half.body, `/cook?servings=1.5"`) {
+		t.Errorf("decimal servings:\n%.6000s", half.body)
+	}
+	if bad := anna.open("/recipes/"+id+"?servings=NaN").expect(t, "bad servings", http.StatusOK); !strings.Contains(bad.body, "400 g") {
+		t.Error("bad servings not reset to the recipe's own")
+	}
+
 	// The filter page has a generic submit; the sheet counts, live.
 	if fp := anna.get("/recipes/filters").expect(t, "filter page", http.StatusOK).body; !strings.Contains(fp, ">Show recipes<") {
 		t.Errorf("filter page submit:\n%.3000s", fp)

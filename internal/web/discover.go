@@ -447,7 +447,7 @@ func (s *Server) previewRecipe(ctx context.Context, d ai.Draft, link string, sys
 		v.PhotoURL = ui.DiscoverPhotoHref(d.ImageURL)
 	}
 	v.SourceURL, v.SourceHost = sourceLink(link)
-	amounts := scaledAmounts(ctx, rec, rec.Servings, sys)
+	amounts := scaledAmounts(ctx, rec, float64(rec.Servings), sys)
 	for i, ing := range rec.Ingredients {
 		v.Ingredients = append(v.Ingredients, ui.IngredientView{Name: ing.ItemName, Amount: amounts[i]})
 	}

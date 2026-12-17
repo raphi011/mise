@@ -43,7 +43,7 @@ func (s *Server) cookPage(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	servings := clampServings(servingsParam(r, "servings"), rec.Servings)
+	servings := scaledServings(servingsParam(r, "servings"), rec.Servings)
 	v := ui.CookView{ID: rec.ID.String(), Slug: rec.Slug, Name: rec.Name, Servings: servings, Base: rec.Servings}
 	if len(rec.Steps) == 0 {
 		http.Redirect(w, r, v.RecipeBack(), http.StatusFound)

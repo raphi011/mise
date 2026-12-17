@@ -10,7 +10,7 @@ import (
 // the signal, which reopens the stream.
 templ RecipePage(p Page, v RecipeView) {
 	@Layout(p) {
-		<div class="recipe" data-signals={ "{servings: " + itoa(v.Servings) + ", nutOpen: false}" } data-effect={ recipeLive(v.ID) }>
+		<div class="recipe" data-signals={ "{servings: " + FormatServings(v.Servings) + ", nutOpen: false}" } data-effect={ recipeLive(v.ID) }>
 			@RecipeRegion(v)
 			<div class="recipe-cta only-phone">
 				@AddToPlanButton(v.ID, "")
@@ -138,7 +138,7 @@ templ RecipeRegion(v RecipeView) {
 							<span class="recipe-status__actions">
 								if v.CanAddAll {
 									<form class="inline-form" method="post" action={ templ.SafeURL(addAllURL(v.ID)) } data-on:submit={ postForm(addAllURL(v.ID)) }>
-										<input type="hidden" name="servings" value={ itoa(v.Servings) }/>
+										<input type="hidden" name="servings" value={ FormatServings(v.Servings) }/>
 										<button type="submit" class="section-action">{ i18n.T(ctx, "recipes.addAll") }</button>
 									</form>
 								}
@@ -320,17 +320,44 @@ templ metaTile(label, value, class string) {
 	</div>
 }
 
-// stepper changes the servings. Without JavaScript its buttons are links
-// to the page at the other servings.
+// stepper changes the servings: its buttons by one, and its number, a
+// field that reads as text until it is tapped, to any number, decimals
+// included (1.5 loaves). Without JavaScript the buttons are links to the
+// page at the other servings and the field is a form to it.
 templ stepper(v RecipeView) {
-	<div class="stepper" role="group" aria-label={ i18n.T(ctx, "recipes.servingsLabel") }>
-		@stepperButton(v, v.Servings-1, v.Servings <= 1, "$servings = Math.max(1, $servings - 1)", i18n.T(ctx, "recipes.servingsLess"), "−")
-		<span class="stepper__value">{ plural(ctx, v.Servings, "recipes.servingsOne", "recipes.servings") }</span>
-		@stepperButton(v, v.Servings+1, v.Servings >= MaxServings, "$servings = Math.min("+itoa(MaxServings)+", $servings + 1)", i18n.T(ctx, "recipes.servingsMore"), "+")
-	</div>
+	<form
+		class="stepper"
+		method="get"
+		action={ templ.SafeURL(RecipeHref(v.Slug) + "#ingredients") }
+		role="group"
+		aria-label={ i18n.T(ctx, "recipes.servingsLabel") }
+		data-on:submit__prevent={ setServings("parseFloat(el.elements.servings.value.replace(',', '.'))") + " || el.reset()" }
+	>
+		@stepperButton(v, v.Servings-1, v.Servings <= 1, setServings("$servings - 1"), i18n.T(ctx, "recipes.servingsLess"), "−")
+		<label class="stepper__value">
+			<input
+				class="stepper__input"
+				name="servings"
+				type="text"
+				inputmode="decimal"
+				autocomplete="off"
+				size="3"
+				value={ v.ServingsText }
+				aria-label={ i18n.T(ctx, "recipes.servingsLabel") }
+				data-on:focus="el.select()"
+				data-on:change="el.form.requestSubmit()"
+			/>
+			if v.Servings == 1 {
+				{ i18n.T(ctx, "recipes.servingsUnitOne") }
+			} else {
+				{ i18n.T(ctx, "recipes.servingsUnit") }
+			}
+		</label>
+		@stepperButton(v, v.Servings+1, v.Servings+1 > MaxServings, setServings("$servings + 1"), i18n.T(ctx, "recipes.servingsMore"), "+")
+	</form>
 }
 
-templ stepperButton(v RecipeView, n int, disabled bool, expr, label, sign string) {
+templ stepperButton(v RecipeView, n float64, disabled bool, expr, label, sign string) {
 	if disabled {
 		<button type="button" class="stepper__btn" disabled aria-label={ label }>{ sign }</button>
 	} else {
@@ -357,7 +384,7 @@ templ ingredientRow(v RecipeView, ing IngredientView) {
 		}
 		<form method="post" action={ templ.SafeURL(toggleURL(v.ID, ing.ID)) } data-on:submit={ postForm(toggleURL(v.ID, ing.ID)) }>
 			<input type="hidden" name="on" value={ boolValue(!ing.On) }/>
-			<input type="hidden" name="servings" value={ itoa(v.Servings) }/>
+			<input type="hidden" name="servings" value={ FormatServings(v.Servings) }/>
 			<button
 				type="submit"
 				class={ "list-toggle", templ.KV("list-toggle--on", ing.On) }

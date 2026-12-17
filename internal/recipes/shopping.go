@@ -74,11 +74,11 @@ type listIngredient struct {
 	Servings   int
 }
 
-// amount is the ingredient's amount for servings (clamped to the recipe's
-// own when out of range).
-func (ing listIngredient) amount(servings int, lang language.Tag) groceries.Amount {
-	if servings < 1 || servings > maxServings {
-		servings = ing.Servings
+// amount is the ingredient's amount for servings (the recipe's own when
+// out of range).
+func (ing listIngredient) amount(servings float64, lang language.Tag) groceries.Amount {
+	if !(servings > 0 && servings <= maxServings) {
+		servings = float64(ing.Servings)
 	}
 	return Scale(groceries.Amount{Quantity: ing.Quantity, Unit: deref(ing.Unit), Text: ing.AmountText},
 		ing.Servings, servings, lang)
@@ -103,7 +103,7 @@ func getListIngredient(ctx context.Context, q store.Reader, sc store.Scoped, rec
 // nothing. Taking it off removes every entry of the item on the list that
 // is not in the cart.
 func (s *Service) ToggleIngredient(ctx context.Context, sc store.Scoped, by, recipeID, ingredientID uuid.UUID,
-	servings int, on bool, lang language.Tag,
+	servings float64, on bool, lang language.Tag,
 ) (Toggled, error) {
 	ing, err := getListIngredient(ctx, sc.Read(), sc, recipeID, ingredientID)
 	if err != nil {
@@ -145,7 +145,7 @@ type PutOn struct {
 // recipe's. It does not publish: when Added is not empty, the caller
 // publishes live.ListChanged for List after commit.
 func (s *Service) PutOnListTx(ctx context.Context, q store.Querier, sc store.Scoped, by, recipeID uuid.UUID,
-	ingredientIDs []uuid.UUID, servings int, lang language.Tag,
+	ingredientIDs []uuid.UUID, servings float64, lang language.Tag,
 ) (PutOn, error) {
 	list, err := s.groceries.FirstListTx(ctx, q, sc)
 	if err != nil {
@@ -182,7 +182,7 @@ func (s *Service) PutOnListTx(ctx context.Context, q store.Querier, sc store.Sco
 // the default list, scaled to servings (the detail page's "Add all").
 // Items already on the list stay as they are. It returns ErrNotFound when
 // the recipe is gone.
-func (s *Service) PutAllOnList(ctx context.Context, sc store.Scoped, by, recipeID uuid.UUID, servings int, lang language.Tag) (PutOn, error) {
+func (s *Service) PutAllOnList(ctx context.Context, sc store.Scoped, by, recipeID uuid.UUID, servings float64, lang language.Tag) (PutOn, error) {
 	var out PutOn
 	err := sc.Tx(ctx, func(ctx context.Context, q store.Querier) error {
 		if err := lockRecipe(ctx, q, sc, recipeID); err != nil {
@@ -237,13 +237,14 @@ func (s *Service) TakeOffListTx(ctx context.Context, q store.Querier, sc store.S
 	return s.groceries.TakeBackTx(ctx, q, sc, recipeID, entryIDs)
 }
 
-// Scale returns the amount for servings when the recipe makes base
-// servings. Free-text amounts ("1 thumb") stay as they are.
-func Scale(a groceries.Amount, base, servings int, lang language.Tag) groceries.Amount {
-	if a.Quantity == nil || base <= 0 || servings <= 0 || base == servings {
+// Scale returns the amount for servings, which need not be whole, when the
+// recipe makes base servings. Free-text amounts ("1 thumb") stay as they
+// are.
+func Scale(a groceries.Amount, base int, servings float64, lang language.Tag) groceries.Amount {
+	if a.Quantity == nil || base <= 0 || servings <= 0 || float64(base) == servings {
 		return a
 	}
-	q := roundQuantity(*a.Quantity * float64(servings) / float64(base))
+	q := roundQuantity(*a.Quantity * servings / float64(base))
 	return groceries.Amount{Quantity: &q, Unit: a.Unit, Text: groceries.FormatAmount(q, a.Unit, lang)}
 }
 

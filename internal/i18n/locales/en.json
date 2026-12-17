@@ -428,6 +428,8 @@
   "recipes.source": "Source: %s",
   "recipes.ingredients": "Ingredients",
   "recipes.servingsLabel": "Servings",
+  "recipes.servingsUnit": "servings",
+  "recipes.servingsUnitOne": "serving",
   "recipes.servingsLess": "Fewer servings",
   "recipes.servingsMore": "More servings",
   "recipes.onList": "%d of %d on %s",

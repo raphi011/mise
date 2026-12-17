@@ -339,7 +339,7 @@ func (s *Service) Add(ctx context.Context, sc store.Scoped, in AddInput) (Added,
 				out.Also = append(out.Also, m)
 			}
 			if len(mi.Ingredients) > 0 {
-				put, err := s.recipes.PutOnListTx(ctx, q, sc, in.By, mi.RecipeID, mi.Ingredients, mi.Servings, in.Lang)
+				put, err := s.recipes.PutOnListTx(ctx, q, sc, in.By, mi.RecipeID, mi.Ingredients, float64(mi.Servings), in.Lang)
 				if err != nil {
 					return notFoundFrom(err)
 				}

@@ -177,7 +177,7 @@ func (s *Server) sharedRecipePage(w http.ResponseWriter, r *http.Request) {
 	}
 	v.SourceURL, v.SourceHost = sourceLink(rec.SourceURL)
 	sys := viewerSystem(r)
-	amounts := scaledAmounts(ctx, rec, rec.Servings, sys)
+	amounts := scaledAmounts(ctx, rec, float64(rec.Servings), sys)
 	for i, ing := range rec.Ingredients {
 		v.Ingredients = append(v.Ingredients, ui.IngredientView{Name: ing.ItemName, Amount: amounts[i], Note: ing.Note, Optional: ing.Optional})
 	}

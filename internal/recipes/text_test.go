@@ -12,10 +12,11 @@ import (
 func TestScale(t *testing.T) {
 	en, de := language.English, language.German
 	for _, tc := range []struct {
-		amount         string
-		lang           language.Tag
-		base, servings int
-		want           string
+		amount   string
+		lang     language.Tag
+		base     int
+		servings float64
+		want     string
 	}{
 		{"400 g", en, 2, 4, "800 g"},
 		{"3 tbsp", en, 2, 3, "4.5 tbsp"},
@@ -26,11 +27,13 @@ func TestScale(t *testing.T) {
 		{"12", en, 4, 3, "9"},
 		{"½ tsp", en, 4, 1, "0.13 tsp"},
 		{"2", en, 2, 2, "2"},
+		{"500 g", en, 1, 1.5, "750 g"},
+		{"3", en, 4, 0.5, "0.38"},
 	} {
 		a := groceries.ParseAmount(tc.amount, tc.lang)
 		got := Scale(a, tc.base, tc.servings, tc.lang)
 		if txt := DisplayAmount(got, tc.lang); txt != tc.want {
-			t.Errorf("Scale(%q, %d→%d) = %q, want %q", tc.amount, tc.base, tc.servings, txt, tc.want)
+			t.Errorf("Scale(%q, %d→%v) = %q, want %q", tc.amount, tc.base, tc.servings, txt, tc.want)
 		}
 	}
 }

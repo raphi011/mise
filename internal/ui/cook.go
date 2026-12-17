@@ -14,7 +14,7 @@ type CookView struct {
 	Name string
 	// Servings is what the detail page was scaled to; Base what the recipe
 	// makes. Mentioned amounts are at Servings.
-	Servings int
+	Servings float64
 	Base     int
 	// Step is the index of the step shown first.
 	Step  int
@@ -27,10 +27,10 @@ type CookView struct {
 // servingsQuery is the servings parameter, when they differ from the
 // recipe's own.
 func (v CookView) servingsQuery() string {
-	if v.Servings == v.Base {
+	if v.Servings == float64(v.Base) {
 		return ""
 	}
-	return "servings=" + strconv.Itoa(v.Servings)
+	return "servings=" + FormatServings(v.Servings)
 }
 
 // RecipeBack is the detail page at the same servings.

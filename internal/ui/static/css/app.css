@@ -1887,6 +1887,10 @@ mark {
 .stepper__btn:hover { color: var(--ink); background: var(--line); }
 .stepper__btn:disabled { opacity: 0.35; cursor: default; }
 .stepper__value { min-width: 92px; text-align: center; font-size: 14px; font-weight: 600; }
+label.stepper__value { display: flex; align-items: center; justify-content: center; gap: 4px; padding: 0 4px; }
+.stepper__input { width: 3.2em; height: 32px; padding: 0 4px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: inherit; font: inherit; text-align: right; }
+.stepper__input:hover { border-color: var(--line); }
+.stepper__input:focus { border-color: var(--herb); outline: none; background: var(--bg); }
 
 .recipe-status { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); font-size: 13px; color: var(--muted); }
 .recipe-status__actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }

@@ -428,6 +428,8 @@
   "recipes.source": "Quelle: %s",
   "recipes.ingredients": "Zutaten",
   "recipes.servingsLabel": "Portionen",
+  "recipes.servingsUnit": "Portionen",
+  "recipes.servingsUnitOne": "Portion",
   "recipes.servingsLess": "Weniger Portionen",
   "recipes.servingsMore": "Mehr Portionen",
   "recipes.onList": "%d von %d auf %s",

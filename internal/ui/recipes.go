@@ -170,9 +170,12 @@ type RecipeView struct {
 	Cooked string
 	// LastCooked is the translated "Last 3 Nov", or "" when never cooked.
 	LastCooked string
-	// Servings is what the viewer scaled to; Base what the recipe makes.
-	Servings int
-	Base     int
+	// Servings is what the viewer scaled to, which need not be whole; Base
+	// what the recipe makes. ServingsText is Servings as the viewer's
+	// language writes it.
+	Servings     float64
+	ServingsText string
+	Base         int
 	// Attribution is the translated "Added by … · … · last edited by …".
 	Attribution string
 	By          Viewer
@@ -217,19 +220,30 @@ type LinkView struct {
 
 // CookHref is cook mode at the viewer's servings.
 func (v RecipeView) CookHref() string {
-	if v.Servings == v.Base {
+	if v.Servings == float64(v.Base) {
 		return CookHref(v.Slug)
 	}
-	return CookHref(v.Slug) + "?servings=" + strconv.Itoa(v.Servings)
+	return CookHref(v.Slug) + "?servings=" + FormatServings(v.Servings)
 }
 
 // ServingsHref is the page at n servings, for the stepper without
 // JavaScript.
-func (v RecipeView) ServingsHref(n int) string {
-	if n == v.Base {
+func (v RecipeView) ServingsHref(n float64) string {
+	if n == float64(v.Base) {
 		return RecipeHref(v.Slug) + "#ingredients"
 	}
-	return RecipeHref(v.Slug) + "?servings=" + strconv.Itoa(n) + "#ingredients"
+	return RecipeHref(v.Slug) + "?servings=" + FormatServings(n) + "#ingredients"
+}
+
+// FormatServings writes servings for a URL, a form value or a signal.
+func FormatServings(n float64) string {
+	return strconv.FormatFloat(n, 'f', -1, 64)
+}
+
+// setServings is the Datastar expression that sets the servings signal to
+// the JavaScript number expression n when it is in range.
+func setServings(n string) string {
+	return "(n => n > 0 && n <= " + itoa(MaxServings) + " && ($servings = Math.round(n * 100) / 100))(" + n + ")"
 }
 
 // IngredientView is one ingredient row with its +/✓ toggle.
