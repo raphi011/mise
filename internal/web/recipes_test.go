@@ -282,6 +282,12 @@ func TestRecipePagesWithoutJavaScript(t *testing.T) {
 		t.Error("row not moved up")
 	}
 
+	form.Set("action", "step-down:0")
+	res = anna.post("/recipes", form).expect(t, "move step", http.StatusOK)
+	if first, second := strings.Index(res.body, ">"+form["step"][0]+"<"), strings.Index(res.body, ">"+form["step"][1]+"<"); first < 0 || second < 0 || first < second {
+		t.Errorf("step not moved down:\n%.4000s", res.body)
+	}
+
 	// Enter in the add field saves the typed line too.
 	form = stickyTofu()
 	form.Set("ing_new", "1 thumb ginger")

@@ -6,7 +6,7 @@ import "github.com/raphi011/mise/internal/i18n"
 // file input comes last so the other fields are read even when the photo
 // is too large. Adding, moving and removing ingredient rows and steps
 // submit the form without JavaScript; with it, app.js and a Datastar row
-// request do the same in place.
+// request do the same in place, and steps also drag by their grip.
 templ RecipeEdit(p Page, v RecipeEditView) {
 	@Layout(p) {
 		<form
@@ -299,8 +299,8 @@ templ IngredientRowItem(row IngredientRow) {
 }
 
 // stepRow is one step of the editor: its text, an optional timer in
-// minutes, and a remove button. app.js renumbers ids and labels (the
-// numbers in them) when rows are added or removed.
+// minutes, and move and remove buttons. app.js renumbers ids and labels
+// (the numbers in them) when rows are added, moved or removed.
 templ stepRow(i int, st StepRow, err, timerErr string) {
 	<li class="step-row" data-step>
 		<span class="step__n" aria-hidden="true" data-step-n>{ itoa(i + 1) }</span>
@@ -317,6 +317,9 @@ templ stepRow(i int, st StepRow, err, timerErr string) {
 		<button type="submit" class="icon-btn step-row__remove" name="action" value={ "step-remove:" + itoa(i) } data-step-remove aria-label={ i18n.T(ctx, "recipes.edit.removeStep", i+1) }>
 			@iconClose()
 		</button>
+		<span class="step-row__grip" data-step-grip aria-hidden="true">
+			@iconGrip()
+		</span>
 		<span class="step-row__timer">
 			@iconTimer(16)
 			<span class="step-row__timer-label" aria-hidden="true">{ i18n.T(ctx, "recipes.edit.timer") }</span>
@@ -335,6 +338,14 @@ templ stepRow(i int, st StepRow, err, timerErr string) {
 				}
 			/>
 			<span class="step-row__unit" aria-hidden="true">{ i18n.T(ctx, "recipes.edit.timerUnit") }</span>
+		</span>
+		<span class="step-row__moves">
+			<button type="submit" class="icon-btn" name="action" value={ "step-up:" + itoa(i) } data-step-move="up" aria-label={ i18n.T(ctx, "recipes.edit.stepUp", i+1) }>
+				@iconArrow(true)
+			</button>
+			<button type="submit" class="icon-btn" name="action" value={ "step-down:" + itoa(i) } data-step-move="down" aria-label={ i18n.T(ctx, "recipes.edit.stepDown", i+1) }>
+				@iconArrow(false)
+			</button>
 		</span>
 		if err != "" {
 			<span class="field__error step-row__error">{ err }</span>

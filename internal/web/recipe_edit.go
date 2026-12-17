@@ -243,6 +243,14 @@ func (st *editorState) apply(ctx context.Context) bool {
 		if i, err := strconv.Atoi(arg); err == nil && i >= 0 && i < len(st.steps) {
 			st.steps = slices.Delete(st.steps, i, i+1)
 		}
+	case "step-up":
+		if i, err := strconv.Atoi(arg); err == nil && i > 0 && i < len(st.steps) {
+			st.steps[i-1], st.steps[i] = st.steps[i], st.steps[i-1]
+		}
+	case "step-down":
+		if i, err := strconv.Atoi(arg); err == nil && i >= 0 && i < len(st.steps)-1 {
+			st.steps[i+1], st.steps[i] = st.steps[i], st.steps[i+1]
+		}
 	default:
 		return false
 	}

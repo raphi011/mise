@@ -58,12 +58,17 @@ function refreshRows(rows) {
   });
 }
 
-// renumberSteps keeps step numbers, ids and labels in order.
+// renumberSteps keeps step numbers, ids, labels and move buttons in order.
 function renumberSteps(steps) {
-  [...steps.querySelectorAll(":scope > [data-step]")].forEach((li, i) => {
+  const items = [...steps.querySelectorAll(":scope > [data-step]")];
+  items.forEach((li, i) => {
     const n = String(i + 1);
     li.querySelector("[data-step-n]").textContent = n;
     const relabel = (el) => (el.textContent = el.textContent.replace(/\d+/, n));
+    const rename = (btn, action) => {
+      btn.value = action + ":" + i;
+      btn.setAttribute("aria-label", btn.getAttribute("aria-label").replace(/\d+/, n));
+    };
     const area = li.querySelector("textarea");
     area.id = "step-" + i;
     const label = li.querySelector("[data-step-label]");
@@ -74,23 +79,80 @@ function renumberSteps(steps) {
     const timerLabel = li.querySelector("[data-step-timer-label]");
     timerLabel.htmlFor = timer.id;
     relabel(timerLabel);
-    const rm = li.querySelector("[data-step-remove]");
-    rm.value = "step-remove:" + i;
-    rm.setAttribute("aria-label", rm.getAttribute("aria-label").replace(/\d+/, n));
+    rename(li.querySelector("[data-step-remove]"), "step-remove");
+    const up = li.querySelector('[data-step-move="up"]');
+    const down = li.querySelector('[data-step-move="down"]');
+    rename(up, "step-up");
+    rename(down, "step-down");
+    up.disabled = i === 0;
+    down.disabled = i === items.length - 1;
   });
 }
 
-// Steps are added and removed in place; without JavaScript the buttons
-// submit the form and the server does the same.
+// dragSteps reorders steps by dragging a step's grip. The neighbours move
+// around the dragged step, which stays in the document and so keeps the
+// pointer.
+function dragSteps(steps) {
+  steps.classList.add("step-rows--sortable");
+  let dragged = null;
+  const end = () => {
+    if (!dragged) return;
+    dragged.classList.remove("step-row--dragging");
+    dragged = null;
+    renumberSteps(steps);
+  };
+  steps.addEventListener("pointerdown", (e) => {
+    const grip = e.target.closest("[data-step-grip]");
+    if (!grip || e.button !== 0) return;
+    e.preventDefault();
+    dragged = grip.closest("[data-step]");
+    dragged.classList.add("step-row--dragging");
+    grip.setPointerCapture(e.pointerId);
+  });
+  steps.addEventListener("pointermove", (e) => {
+    if (!dragged) return;
+    const middle = (el) => {
+      const r = el.getBoundingClientRect();
+      return r.top + r.height / 2;
+    };
+    const before = dragged.previousElementSibling;
+    for (let prev = before; prev && e.clientY < middle(prev); prev = dragged.previousElementSibling) {
+      dragged.after(prev);
+    }
+    for (let next = dragged.nextElementSibling; next && e.clientY > middle(next); next = dragged.nextElementSibling) {
+      dragged.before(next);
+    }
+    if (dragged.previousElementSibling !== before) renumberSteps(steps);
+  });
+  steps.addEventListener("pointerup", end);
+  steps.addEventListener("pointercancel", end);
+}
+
+// Steps are added, moved and removed in place; without JavaScript the
+// buttons submit the form and the server does the same.
 function setupSteps() {
   const fields = document.querySelector("[data-steps-fields]");
   if (!fields) return;
   const steps = fields.querySelector("[data-steps]");
   const template = document.getElementById("step-template");
+  renumberSteps(steps);
+  dragSteps(steps);
   fields.addEventListener("click", (e) => {
     const add = e.target.closest("[data-step-add]");
     const rm = e.target.closest("[data-step-remove]");
-    if (add) {
+    const move = e.target.closest("[data-step-move]");
+    if (move) {
+      e.preventDefault();
+      const li = move.closest("[data-step]");
+      if (move.dataset.stepMove === "up") {
+        if (li.previousElementSibling) li.previousElementSibling.before(li);
+      } else if (li.nextElementSibling) {
+        li.nextElementSibling.after(li);
+      }
+      renumberSteps(steps);
+      if (!move.disabled) move.focus();
+      else li.querySelector("textarea").focus();
+    } else if (add) {
       e.preventDefault();
       const li = template.content.firstElementChild.cloneNode(true);
       steps.append(li);

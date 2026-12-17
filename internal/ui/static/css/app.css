@@ -2157,8 +2157,16 @@ a.menu__item:hover { color: var(--ink); background: var(--surface-2); }
 .step-rows:empty { display: none; }
 .step-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px 10px; align-items: start; }
 .step-row .step__n { margin-top: 11px; }
-.step-row__error { grid-column: 2; }
+.step-row__error { grid-column: 2 / -1; }
+.step-row__text { grid-column: 2; }
 .step-row__timer { grid-column: 2; display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; }
+/* Under the remove button, overhanging the timer's column. */
+.step-row__moves { grid-column: 3; justify-self: end; display: flex; width: 0; justify-content: flex-end; }
+/* The grip only works with app.js, which marks the list sortable. */
+.step-row__grip { display: none; grid-column: 1; width: 28px; min-height: var(--target); align-items: center; justify-content: center; color: var(--muted); cursor: grab; touch-action: none; }
+.step-rows--sortable .step-row__grip { display: flex; }
+.step-row--dragging { position: relative; z-index: 1; border-radius: 12px; background: var(--surface-2); box-shadow: 0 0 0 6px var(--surface-2); }
+.step-row--dragging .step-row__grip { cursor: grabbing; }
 .step-row__minutes { width: 5.5em; min-height: var(--target); text-align: right; }
 /* Steps grow with their text instead of scrolling inside two lines. */
 .step-row__text { field-sizing: content; min-height: calc(2lh + 24px); resize: none; }

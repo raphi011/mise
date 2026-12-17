@@ -488,6 +488,8 @@
   "recipes.edit.remove": "%s entfernen",
   "recipes.edit.step": "Schritt %d",
   "recipes.edit.removeStep": "Schritt %d entfernen",
+  "recipes.edit.stepUp": "Schritt %d nach oben",
+  "recipes.edit.stepDown": "Schritt %d nach unten",
   "recipes.edit.addStep": "Schritt hinzufügen",
   "recipes.edit.notesHint": "Alle in deinem Haushalt sehen Notizen und können sie bearbeiten.",
   "recipes.edit.addLink": "Rezept hinzufügen, das gut dazu passt",
