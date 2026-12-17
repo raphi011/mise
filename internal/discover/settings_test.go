@@ -20,7 +20,7 @@ func TestSiteSettings(t *testing.T) {
 		sc := db.ScopeFor(hh.ID)
 		s := discover.New(&fakeFetcher{}, discover.Sites(), nil)
 
-		english := []string{"bbcgoodfood.com", "recipetineats.com", "smittenkitchen.com", "minimalistbaker.com"}
+		english := []string{"bbcgoodfood.com", "recipetineats.com", "smittenkitchen.com", "minimalistbaker.com", "justonecookbook.com"}
 		if got, err := s.Enabled(ctx, sc); err != nil || !slices.Equal(got, english) {
 			t.Fatalf("default: %q, %v", got, err)
 		}
@@ -30,11 +30,11 @@ func TestSiteSettings(t *testing.T) {
 		}
 
 		// Turn off a default site and turn on two others.
-		on := []string{"chefkoch.de", "recipetineats.com", "smittenkitchen.com", "minimalistbaker.com", "marmiton.org", "unknown.example"}
+		on := []string{"chefkoch.de", "recipetineats.com", "smittenkitchen.com", "minimalistbaker.com", "justonecookbook.com", "marmiton.org", "unknown.example"}
 		if err := s.SaveSettings(ctx, sc, on); err != nil {
 			t.Fatal(err)
 		}
-		want := []string{"chefkoch.de", "recipetineats.com", "smittenkitchen.com", "minimalistbaker.com", "marmiton.org"}
+		want := []string{"chefkoch.de", "recipetineats.com", "smittenkitchen.com", "minimalistbaker.com", "justonecookbook.com", "marmiton.org"}
 		if got, _ := s.Enabled(ctx, sc); !slices.Equal(got, want) {
 			t.Errorf("after save: %q, want %q", got, want)
 		}

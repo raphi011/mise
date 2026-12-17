@@ -58,6 +58,7 @@ func Sites() []Site {
 		wordPress{name: "recipetineats.com", lang: language.English, base: &url.URL{Scheme: "https", Host: "www.recipetineats.com"}},
 		wordPress{name: "smittenkitchen.com", lang: language.English, base: &url.URL{Scheme: "https", Host: "smittenkitchen.com"}},
 		wordPress{name: "minimalistbaker.com", lang: language.English, base: &url.URL{Scheme: "https", Host: "minimalistbaker.com"}},
+		wordPress{name: "justonecookbook.com", lang: language.English, base: &url.URL{Scheme: "https", Host: "www.justonecookbook.com"}},
 
 		cardSite{
 			name: "marmiton.org", lang: language.French,
