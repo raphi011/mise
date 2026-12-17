@@ -379,7 +379,7 @@ func TestSearch(t *testing.T) {
 			t.Errorf("tag search: names %+v, ingredients %+v", res.Names, res.Ingredients)
 		}
 		if len(res.Tags) != 1 || res.Tags[0].Name != "Dal" || res.Tags[0].Tag[res.Tags[0].Span.Start:res.Tags[0].Span.End] != "night" ||
-			!slices.Equal(res.Tags[0].Card.Tags, []string{"Vegetarian", "Weeknight"}) {
+			!slices.Equal(res.Tags[0].Tags, []string{"Vegetarian", "Weeknight"}) {
 			t.Errorf("tag matches %+v", res.Tags)
 		}
 		if cards := res.Cards(); len(cards) != 2 || cards[0].Name != "Night market skewers" || cards[1].Name != "Dal" {

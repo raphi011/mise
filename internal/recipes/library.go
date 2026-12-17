@@ -434,13 +434,13 @@ func (s *Service) Search(ctx context.Context, sc store.Scoped, viewer uuid.UUID,
 		return SearchResult{}, err
 	}
 	for i := range out.Names {
-		out.Names[i].Card.Tags = cards[i].Tags
+		out.Names[i].Tags = cards[i].Tags
 	}
 	for i := range out.Tags {
-		out.Tags[i].Card.Tags = cards[len(out.Names)+i].Tags
+		out.Tags[i].Tags = cards[len(out.Names)+i].Tags
 	}
 	for i := range out.Ingredients {
-		out.Ingredients[i].Card.Tags = cards[len(out.Names)+len(out.Tags)+i].Tags
+		out.Ingredients[i].Tags = cards[len(out.Names)+len(out.Tags)+i].Tags
 	}
 	return out, nil
 }
