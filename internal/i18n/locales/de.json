@@ -771,6 +771,8 @@
   "import.form.submit": "Importieren",
   "import.form.again": "Erneut importieren",
   "import.form.note": "Funktioniert mit Seiten, die Rezeptdaten enthalten, wie die meisten Rezeptseiten.",
+  "import.form.bookmarkHint": "Um von jeder Rezeptseite zu importieren, zieh diesen Link in deine Lesezeichenleiste:",
+  "import.form.bookmark": "In mise importieren",
   "import.form.noteAI": "Verwendet %s.",
   "import.form.change": "Ändern",
   "import.form.source": "Quelle",

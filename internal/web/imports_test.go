@@ -15,10 +15,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/raphi011/mise/internal/ai"
+	"github.com/raphi011/mise/internal/groceries"
 	"github.com/raphi011/mise/internal/i18n"
+	"github.com/raphi011/mise/internal/recipes"
 	"github.com/raphi011/mise/internal/store"
 	"github.com/raphi011/mise/internal/store/storetest"
+	"github.com/raphi011/mise/internal/ui"
 	"golang.org/x/text/language"
 )
 
@@ -146,7 +151,10 @@ func TestImportReviewAndSave(t *testing.T) {
 	if !strings.Contains(form, "Import a recipe") || !strings.Contains(form, `name="url"`) {
 		t.Errorf("import form with AI off:\n%.3000s", form)
 	}
-	anna.post("/recipes/import", url.Values{"url": {"ftp://x"}}).expect(t, "bad link", http.StatusUnprocessableEntity)
+	refused := anna.post("/recipes/import", url.Values{"url": {"ftp://x"}}).expect(t, "bad link", http.StatusUnprocessableEntity).body
+	if !regexp.MustCompile(`<input[^>]*id="import-url"[^>]* autofocus`).MatchString(refused) {
+		t.Error("the refused link's field is not focused")
+	}
 
 	job := startImport(t, anna, site.URL+"/tofu")
 	page := "/imports/" + job
@@ -540,5 +548,128 @@ func TestImportDialog(t *testing.T) {
 	// Without JavaScript it is still a page.
 	if p := anna.get("/recipes/import").expect(t, "import page", http.StatusOK); strings.Contains(p.body, "<dialog") {
 		t.Error("plain page renders a dialog")
+	}
+}
+
+// TestImportPublicLink imports another household's public link without a
+// model, as a second mise server would.
+func TestImportPublicLink(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.DB) {
+		s, srv := startImportServer(t, db)
+		anna, _ := household(t, srv)
+
+		other := storetest.NewHousehold(t, db, "other")
+		osc := db.ScopeFor(other.ID)
+		prep, cook, timer, grams := 10, 25, 90, 400.0
+		id, err := s.recipes.Create(t.Context(), osc, other.Admin, recipes.Input{
+			Name: "Miso & leek stew", Description: "Warm & quick.", Servings: 3, PrepMin: &prep, CookMin: &cook,
+			Notes: "Grandma's", Tags: []string{"Secret tag"},
+			Ingredients: []recipes.IngredientInput{
+				{Name: "Silken tofu", Amount: groceries.Amount{Quantity: &grams, Unit: "g", Text: "400 g"}, Note: "cubed"},
+				{Name: "Sea salt", Amount: groceries.Amount{Text: "to taste"}},
+				{Name: "Fresh ginger", Amount: groceries.Amount{Text: "1 thumb"}},
+			},
+			Steps: []recipes.StepInput{{Text: "Simmer the tofu.", TimerSeconds: &timer}, {Text: "Serve."}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sh, err := s.recipes.CreateShare(t.Context(), osc, other.Admin, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		link := srv.URL + "/s/" + sh.Token
+
+		// A visitor reading US units does not change the data's.
+		_, body := anna.rawGet("/s/"+sh.Token, "Accept-Language", "en-US")
+		for _, want := range []string{`"Miso \u0026 leek stew"`, `"400 g Silken tofu, cubed"`, `"Sea salt, to taste"`, `"1 thumb Fresh ginger"`} {
+			if !strings.Contains(body, want) {
+				t.Errorf("recipe data lacks %s", want)
+			}
+		}
+		if strings.Contains(body, "Secret tag") || strings.Contains(body, "Grandma") {
+			t.Error("public page shows tags or notes")
+		}
+
+		page := "/imports/" + startImport(t, anna, link)
+		waitForPage(t, anna, page, "Review import")
+		res := anna.post(page+"/save", nil).expect(t, "save", http.StatusSeeOther)
+		newID := uuid.MustParse(recipeIDAt(t, anna, res))
+		var home uuid.UUID
+		if err := db.System().Read().Get(t.Context(), &home, `SELECT household_id FROM recipes WHERE id = ?`, newID); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.recipes.Get(t.Context(), db.ScopeFor(home), newID, uuid.Nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Name != "Miso & leek stew" || got.Description != "Warm & quick." || got.Servings != 3 || got.SourceURL != link ||
+			got.PrepMin == nil || *got.PrepMin != prep || got.CookMin == nil || *got.CookMin != cook {
+			t.Errorf("imported %+v", got)
+		}
+		if len(got.Ingredients) != 3 || got.Ingredients[0].ItemName != "Silken tofu" || got.Ingredients[0].Amount.Quantity == nil ||
+			*got.Ingredients[0].Amount.Quantity != grams || got.Ingredients[1].ItemName != "Sea salt" || got.Ingredients[2].Amount.Text != "1 thumb" {
+			t.Errorf("ingredients %+v", got.Ingredients)
+		}
+		if len(got.Steps) != 2 || got.Steps[0].TimerSeconds == nil || *got.Steps[0].TimerSeconds != timer || got.Steps[1].TimerSeconds != nil {
+			t.Errorf("steps %+v", got.Steps)
+		}
+	})
+}
+
+// TestImportFormPrefilled covers opening the form from the bookmark and
+// from a share sheet: the link is filled in, and nothing starts.
+func TestImportFormPrefilled(t *testing.T) {
+	_, srv := startServer(t, storetest.SQLite(t))
+	anna, _ := household(t, srv)
+	const link = "https://food.example/dal?a=1"
+	for name, q := range map[string]url.Values{
+		"url":  {"url": {link}},
+		"text": {"text": {"Red lentil dal " + link}},
+	} {
+		body := anna.get("/recipes/import?"+q.Encode()).expect(t, name, http.StatusOK).body
+		if !strings.Contains(body, `value="`+link+`"`) {
+			t.Errorf("%s: link not filled in:\n%.3000s", name, body)
+		}
+		if !strings.Contains(body, `href="javascript:void(location.href=`) {
+			t.Errorf("%s: no bookmark", name)
+		}
+	}
+	if body := anna.get("/recipes/import?text=no+link+here").expect(t, "no link", http.StatusOK).body; strings.Contains(body, "no link here") {
+		t.Error("text without a link ends up in the form")
+	}
+}
+
+// TestIngredientLine reads the public page's ingredient lines back the way
+// an importer does.
+func TestIngredientLine(t *testing.T) {
+	for _, tc := range []struct {
+		lang               language.Tag
+		amount, name, note string
+		want, read         string
+	}{
+		{language.German, "1,5 kg", "Mehl", "Type 405", "1,5 kg Mehl, Type 405", "1,5 kg"},
+		{language.English, "1.125 kg", "Beef", "", "1.125 kg Beef", "1.125 kg"},
+		{language.German, "2–3 EL", "Öl", "", "2,5 EL Öl", "2,5 EL"},
+		{language.German, "nach Geschmack", "Salz", "", "Salz, nach Geschmack", ""},
+		{language.English, "1 thumb", "Ginger", "2 cm", "1 thumb Ginger, 2 cm", "1 thumb"},
+		// A number ending the note is not the amount.
+		{language.German, "", "Knoblauch", "siehe Schritt 2", "Knoblauch (siehe Schritt 2)", ""},
+		{language.English, "to taste", "Salt", "see step 2", "Salt, to taste (see step 2)", ""},
+	} {
+		amount, _ := groceries.ParseIngredientAmount(tc.amount, tc.lang)
+		line := ingredientLine(recipes.Ingredient{ItemName: tc.name, Amount: amount, Note: tc.note}, tc.lang)
+		if read, _ := groceries.ParseEntry(line, tc.lang); line != tc.want || read.Text != tc.read {
+			t.Errorf("line %q with amount %q, want %q with %q", line, read.Text, tc.want, tc.read)
+		}
+	}
+}
+
+// TestImportBookmarkHost keeps a hostile Host header inside the bookmark's
+// string: browsers percent-decode the address before running it.
+func TestImportBookmarkHost(t *testing.T) {
+	code, err := url.PathUnescape(ui.ImportBookmark("http://x%27+alert(1)+%27"))
+	if err != nil || !strings.HasPrefix(code, `javascript:void(location.href='http://x%27+alert(1)+%27/recipes/import?`) {
+		t.Errorf("bookmark runs %q (%v)", code, err)
 	}
 }

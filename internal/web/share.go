@@ -2,8 +2,10 @@ package web
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -192,7 +194,69 @@ func (s *Server) sharedRecipePage(w http.ResponseWriter, r *http.Request) {
 	if v.PhotoURL != "" {
 		page.Image = s.publicOrigin(r) + v.PhotoURL
 	}
-	s.render(w, r, http.StatusOK, ui.SharedRecipePage(page, v))
+	s.render(w, r, http.StatusOK, ui.SharedRecipePage(page, v, recipeJSONLD(rec, v.SourceURL, page.Image, i18n.Locale(ctx))))
+}
+
+// recipeJSONLD is a recipe as a schema.org Recipe, so that other mise
+// servers and recipe apps can import its public link. Amounts keep the
+// recipe's own units, whatever the visitor reads. Without a sourceURL,
+// importers take the link itself as the source.
+func recipeJSONLD(rec recipes.Recipe, sourceURL, imageURL string, lang language.Tag) map[string]any {
+	ingredients := make([]string, len(rec.Ingredients))
+	for i, ing := range rec.Ingredients {
+		ingredients[i] = ingredientLine(ing, lang)
+	}
+	steps := make([]map[string]any, len(rec.Steps))
+	for i, st := range rec.Steps {
+		steps[i] = map[string]any{"@type": "HowToStep", "text": st.Text}
+		if st.TimerSeconds != nil {
+			steps[i]["timeRequired"] = fmt.Sprintf("PT%dS", *st.TimerSeconds)
+		}
+	}
+	data := map[string]any{
+		"@context": "https://schema.org", "@type": "Recipe", "name": rec.Name, "recipeYield": strconv.Itoa(rec.Servings),
+		"recipeIngredient": ingredients, "recipeInstructions": steps,
+	}
+	if rec.Description != "" {
+		data["description"] = rec.Description
+	}
+	if rec.PrepMin != nil {
+		data["prepTime"] = fmt.Sprintf("PT%dM", *rec.PrepMin)
+	}
+	if rec.CookMin != nil {
+		data["cookTime"] = fmt.Sprintf("PT%dM", *rec.CookMin)
+	}
+	if sourceURL != "" {
+		data["url"] = sourceURL
+	}
+	if imageURL != "" {
+		data["image"] = imageURL
+	}
+	return data
+}
+
+// ingredientLine is an ingredient as one line: "400 g Tofu, pressed". Free
+// text that would read as part of the name ("to taste") follows it instead:
+// "Salt, to taste".
+func ingredientLine(ing recipes.Ingredient, lang language.Tag) string {
+	line, amount := ing.ItemName, amountText(ing.Amount, lang)
+	if amount != "" {
+		lead := amount + " " + ing.ItemName
+		if _, name := groceries.ParseEntry(lead, lang); ing.Amount.Structured() || name == ing.ItemName {
+			line = lead
+		} else {
+			line += ", " + amount
+		}
+	}
+	if ing.Note == "" {
+		return line
+	}
+	noted := line + ", " + ing.Note
+	if _, name := groceries.ParseEntry(noted, lang); !strings.HasSuffix(name, ing.Note) {
+		// "Garlic, see step 2" would read as two of garlic.
+		return line + " (" + ing.Note + ")"
+	}
+	return noted
 }
 
 // sharedPhoto serves the shared recipe's current photo, and nothing else:

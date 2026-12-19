@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -40,12 +41,13 @@ func importTitle(ctx context.Context, aiOn bool) string {
 }
 
 // importForm is the form's view with the household's AI settings.
-func (s *Server) importForm(ctx context.Context, sc store.Scoped, id *auth.Identity, f ui.Form) (ui.ImportFormView, error) {
-	st, err := s.ai.Settings(ctx, sc)
+func (s *Server) importForm(r *http.Request, sc store.Scoped, f ui.Form) (ui.ImportFormView, error) {
+	st, err := s.ai.Settings(r.Context(), sc)
 	if err != nil {
 		return ui.ImportFormView{}, err
 	}
-	return ui.ImportFormView{Form: f, Tab: ui.ImportTabLink, AI: st.Enabled, Model: st.Model, Admin: id.IsAdmin()}, nil
+	return ui.ImportFormView{Form: f, Tab: ui.ImportTabLink, AI: st.Enabled, Model: st.Model, Admin: identity(r).IsAdmin(),
+		Bookmark: ui.ImportBookmark(s.publicOrigin(r))}, nil
 }
 
 func (s *Server) renderImportForm(w http.ResponseWriter, r *http.Request, status int, v ui.ImportFormView) {
@@ -64,6 +66,20 @@ func (s *Server) renderImportForm(w http.ResponseWriter, r *http.Request, status
 	s.render(w, r, status, ui.ImportForm(p, v))
 }
 
+// sharedLink is the link the bookmark or a share sheet opens the form with.
+// Android apps share links inside text ("Sticky tofu https://…").
+func sharedLink(q url.Values) string {
+	if link := q.Get("url"); link != "" {
+		return link
+	}
+	for _, word := range strings.Fields(q.Get("text")) {
+		if _, err := ai.ParseURL(word); err == nil {
+			return word
+		}
+	}
+	return ""
+}
+
 func (s *Server) importFormPage(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	sc, err := s.db.Scope(ctx)
@@ -71,7 +87,9 @@ func (s *Server) importFormPage(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	v, err := s.importForm(ctx, sc, identity(r), ui.Form{})
+	// Only prefilled: a GET must not start an import, or any site could.
+	link := sharedLink(r.URL.Query())
+	v, err := s.importForm(r, sc, ui.Form{Values: map[string]string{"url": link}})
 	if err != nil {
 		s.serverError(w, r, err)
 		return
@@ -124,7 +142,7 @@ func (s *Server) startImport(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	v, err := s.importForm(ctx, sc, identity(r), f)
+	v, err := s.importForm(r, sc, f)
 	if err != nil {
 		s.serverError(w, r, err)
 		return

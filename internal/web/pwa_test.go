@@ -26,12 +26,19 @@ func TestInstallable(t *testing.T) {
 		Icons    []struct {
 			Src, Sizes, Type, Purpose string
 		} `json:"icons"`
+		ShareTarget struct {
+			Action, Method string
+			Params         map[string]string
+		} `json:"share_target"`
 	}
 	if err := json.Unmarshal([]byte(body), &m); err != nil {
 		t.Fatalf("manifest: %v\n%s", err, body)
 	}
 	if m.StartURL != "/" || m.Display != "standalone" {
 		t.Errorf("manifest start_url %q, display %q", m.StartURL, m.Display)
+	}
+	if st := m.ShareTarget; st.Action != "/recipes/import" || st.Method != "GET" || st.Params["url"] != "url" || st.Params["text"] != "text" {
+		t.Errorf("manifest share_target %+v", st)
 	}
 	sizes := map[string]bool{}
 	for _, icon := range m.Icons {

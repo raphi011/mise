@@ -65,9 +65,11 @@ templ sharedFrame(p Page) {
 }
 
 // SharedRecipePage is a recipe as its public link shows it: read-only, at
-// the recipe's own servings, without anything about the household.
-templ SharedRecipePage(p Page, v ReadOnlyRecipeView) {
+// the recipe's own servings, without anything about the household. data is
+// the recipe as schema.org JSON-LD, which recipe importers read.
+templ SharedRecipePage(p Page, v ReadOnlyRecipeView, data map[string]any) {
 	@sharedFrame(p) {
+		@templ.JSONScript("recipe-data", data).WithType("application/ld+json")
 		@readOnlyRecipe(v, true)
 	}
 }

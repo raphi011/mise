@@ -2,6 +2,8 @@ package ui
 
 import (
 	"context"
+	"html/template"
+	"strings"
 
 	"github.com/raphi011/mise/internal/i18n"
 )
@@ -28,6 +30,18 @@ type ImportFormView struct {
 	// Replace is the failed job the form replaces once the new import
 	// starts.
 	Replace string
+	// Bookmark is the bookmarklet's address (see ImportBookmark), or empty.
+	Bookmark string
+}
+
+// ImportBookmark is the address of a bookmark that opens the import form at
+// origin with the link of the page it is clicked on.
+func ImportBookmark(origin string) string {
+	// Browsers percent-decode a javascript: address before running it, so a
+	// Host header with %27 in it would otherwise end the string.
+	form := strings.ReplaceAll(template.JSEscapeString(origin+"/recipes/import?url="), "%", "%25")
+	// void keeps the browser from showing the assigned string as a page.
+	return `javascript:void(location.href='` + form + `'+encodeURIComponent(location.href))`
 }
 
 // ImportFailure is why an import failed, worded for the viewer.

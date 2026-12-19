@@ -27,6 +27,14 @@ type manifestIcon struct {
 	Purpose string `json:"purpose,omitempty"`
 }
 
+// shareTarget is where the system's share sheet sends what is shared to
+// the installed app.
+type shareTarget struct {
+	Action string            `json:"action"`
+	Method string            `json:"method"`
+	Params map[string]string `json:"params"`
+}
+
 // Manifest returns the web app manifest, served at /manifest.webmanifest.
 func Manifest() []byte {
 	m := struct {
@@ -39,6 +47,7 @@ func Manifest() []byte {
 		BackgroundColor string         `json:"background_color"`
 		ThemeColor      string         `json:"theme_color"`
 		Icons           []manifestIcon `json:"icons"`
+		ShareTarget     shareTarget    `json:"share_target"`
 	}{
 		ID: "/", Name: "mise", ShortName: "mise", StartURL: "/", Scope: "/",
 		Display: "standalone", BackgroundColor: groundLight, ThemeColor: groundLight,
@@ -48,6 +57,8 @@ func Manifest() []byte {
 			{Src: Asset("img/icon-maskable-512.png"), Sizes: "512x512", Type: "image/png", Purpose: "maskable"},
 			{Src: Asset("img/icon.svg"), Sizes: "any", Type: "image/svg+xml"},
 		},
+		// Sharing a page to the installed app opens the import form.
+		ShareTarget: shareTarget{Action: "/recipes/import", Method: "GET", Params: map[string]string{"url": "url", "text": "text"}},
 	}
 	b, err := json.Marshal(m)
 	if err != nil {

@@ -186,17 +186,20 @@ func imageURL(v any) string {
 var isoDuration = regexp.MustCompile(`^P(?:(\d+)D)?(?:T(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?)?$`)
 
 // duration reads an ISO 8601 duration such as PT1H30M, in whole minutes.
-func duration(v any) int {
+func duration(v any) int { return int(float64(durationSeconds(v))/60 + 0.5) }
+
+// durationSeconds reads an ISO 8601 duration of up to a day, in seconds.
+func durationSeconds(v any) int {
 	m := isoDuration.FindStringSubmatch(strings.ToUpper(strings.TrimSpace(str(v))))
 	if m == nil {
 		return 0
 	}
 	f := func(s string) float64 { x, _ := strconv.ParseFloat(s, 64); return x }
-	mins := f(m[1])*24*60 + f(m[2])*60 + f(m[3]) + f(m[4])/60
-	if mins < 0 || mins > 24*60 {
+	secs := f(m[1])*24*60*60 + f(m[2])*60*60 + f(m[3])*60 + f(m[4])
+	if secs < 0 || secs > 24*60*60 {
 		return 0
 	}
-	return int(mins + 0.5)
+	return int(secs + 0.5)
 }
 
 var firstNumber = regexp.MustCompile(`\d+`)
@@ -241,7 +244,7 @@ func instructions(v any, depth int) []Step {
 			text = stepText(str(v["name"]))
 		}
 		if text != "" {
-			out = append(out, Step{Text: text})
+			out = append(out, Step{Text: text, TimerSeconds: durationSeconds(v["timeRequired"])})
 		}
 	}
 	return out

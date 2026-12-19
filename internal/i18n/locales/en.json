@@ -771,6 +771,8 @@
   "import.form.submit": "Import",
   "import.form.again": "Import again",
   "import.form.note": "Works with pages that include recipe data, as most recipe sites do.",
+  "import.form.bookmarkHint": "To import from any recipe page, drag this link to your bookmarks bar:",
+  "import.form.bookmark": "Import to mise",
   "import.form.noteAI": "Uses %s.",
   "import.form.change": "Change",
   "import.form.source": "Source",

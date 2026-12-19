@@ -311,6 +311,19 @@ recipe data, which most large recipe sites do. For other pages and pasted
 text an admin connects a model under Settings › AI import: the Anthropic
 API, an OpenAI-compatible API, or a local Ollama server.
 
+Public recipe links of other mise servers import without a model too. The
+other server must be reachable from the internet on port 80 or 443 (the
+importer refuses private addresses) and run a version that puts recipe data
+on its public pages.
+
+`/recipes/import?url=<link>` opens the import form with the link filled in:
+
+- **Desktop:** drag "Import to mise" from the import page to the bookmarks
+  bar, then click it on any recipe page.
+- **Android:** install mise as an app and share a page to it.
+- **iPhone, iPad:** add a Shortcut to the share sheet that URL-encodes the
+  page's address and opens the form with it.
+
 The API key is stored encrypted (AES-256-GCM) with a key that mise
 generates into `$MISE_DATA_DIR/secret.key` on first start. To manage that
 key yourself, set `MISE_SECRET_KEY` to 32 random bytes, base64-encoded:

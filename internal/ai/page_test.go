@@ -67,6 +67,14 @@ func TestParsePageJSONLD(t *testing.T) {
 	}
 }
 
+func TestParsePageStepTimer(t *testing.T) {
+	r := parse(t, "text/html", `<script type="application/ld+json">{"@type":"Recipe","name":"A","recipeIngredient":["x"],
+"recipeInstructions":[{"@type":"HowToStep","text":"Boil.","timeRequired":"PT90S"},{"@type":"HowToStep","text":"Serve."}]}</script>`).Recipe
+	if r == nil || len(r.Steps) != 2 || r.Steps[0].TimerSeconds != 90 || r.Steps[1].TimerSeconds != 0 {
+		t.Errorf("recipe %+v", r)
+	}
+}
+
 func TestParsePageInstructionVariants(t *testing.T) {
 	for name, tc := range map[string]struct{ jsonld, want string }{
 		"html string": {

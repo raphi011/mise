@@ -95,7 +95,7 @@ templ importFormBody(v ImportFormView, modal bool) {
 		}
 		<div class="import-panel import-panel--link">
 			@textField(Field{ID: "import-url", Name: "url", Type: "url", Label: i18n.T(ctx, "import.form.url"),
-				Attrs: templ.Attributes{"inputmode": "url", "autocomplete": "off", "placeholder": "https://", "autofocus": v.Failure == nil && v.Tab != ImportTabText}}, v.Form)
+				Attrs: templ.Attributes{"inputmode": "url", "autocomplete": "off", "placeholder": "https://", "autofocus": v.Failure == nil && (v.Form.Value("url") == "" || v.Form.Error("url") != "") && v.Tab != ImportTabText}}, v.Form)
 		</div>
 		if v.AI {
 			<div class="import-panel import-panel--text field">
@@ -133,6 +133,13 @@ templ importFormBody(v ImportFormView, modal bool) {
 			{ i18n.T(ctx, "import.form.note") }
 		}
 	</p>
+	if v.Bookmark != "" {
+		<p class="fine-print import-note only-wide">
+			{ i18n.T(ctx, "import.form.bookmarkHint") }
+			{ " " }
+			<a href={ templ.SafeURL(v.Bookmark) }>{ i18n.T(ctx, "import.form.bookmark") }</a>
+		</p>
+	}
 }
 
 // ImportRunning is the screen of a queued or running import. Its region
