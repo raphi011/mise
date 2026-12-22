@@ -96,6 +96,7 @@ Add `--version x.y.z` to pin a release; the chart's default image tag is its app
 | `MISE_SECRET_KEY` | generated into `$MISE_DATA_DIR/secret.key` | base64, 32 bytes; encrypts the AI provider key |
 | `MISE_LOG_FORMAT` | `json` | `json` or `text` |
 | `MISE_LOG_LEVEL` | `info` | |
+| `MISE_OFFLINE` | `true` | keep pages on signed-in devices for use without a connection; `false` removes them, see [Offline use](docs/operations.md#offline-use) |
 | `MISE_SMTP_HOST` | | SMTP server; enables invite and password-reset emails |
 | `MISE_SMTP_PORT` | `587` | |
 | `MISE_SMTP_TLS` | `starttls` | `starttls`, `tls` (implicit, usually port 465) or `none` |

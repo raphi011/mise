@@ -14,10 +14,12 @@ templ Groceries(p Page, v GroceriesView) {
 	@Layout(p) {
 		<div
 			class="groceries"
+			data-list={ v.List.ID }
 			data-signals="{add: '', _opts: [], _sel: -1, _for: ''}"
 			data-init={ liveAction("/live?page=groceries&list=" + v.List.ID) }
 		>
 			@GroceriesRegion(v)
+			@waitingAdds()
 			@addBar(v)
 			@EmptyToast()
 			@EmptySheet()
@@ -39,7 +41,7 @@ templ GroceriesRegion(v GroceriesView) {
 				>
 					{ l.Name }
 					if l.Open > 0 {
-						<span class="chip__count">{ itoa(l.Open) }</span>
+						<span class="chip__count" data-tab-count?={ l.Current }>{ itoa(l.Open) }</span>
 					}
 				</a>
 			}
@@ -56,11 +58,10 @@ templ GroceriesRegion(v GroceriesView) {
 		} else {
 			<p class="list-meta" aria-live="polite">
 				if v.Open > 0 || v.InCart > 0 {
-					{ i18n.T(ctx, "groceries.toGet", v.Open) }
+					<span data-open-count>{ i18n.T(ctx, "groceries.toGet", v.Open) }</span>
 				}
-				if v.InCart > 0 {
-					{ " · " + i18n.T(ctx, "groceries.inCartCount", v.InCart) }
-				}
+				// Rendered hidden for offline.js, which counts queued check-offs.
+				<span data-cart-count hidden?={ v.InCart == 0 }>{ " · " + i18n.T(ctx, "groceries.inCartCount", v.InCart) }</span>
 			</p>
 			if len(v.Groups) == 0 {
 				<section class="empty">
@@ -78,7 +79,7 @@ templ GroceriesRegion(v GroceriesView) {
 				</section>
 			}
 			for i, g := range v.Groups {
-				<section class="list-group" aria-labelledby={ "group-" + itoa(i) }>
+				<section class="list-group" aria-labelledby={ "group-" + itoa(i) } data-group={ g.ID }>
 					<div class="list-group__head">
 						<h2 class="section-title" id={ "group-" + itoa(i) }>{ g.Name }</h2>
 						<span class="list-group__count">{ itoa(len(g.Entries)) }</span>
@@ -91,7 +92,7 @@ templ GroceriesRegion(v GroceriesView) {
 				</section>
 			}
 			if len(v.Cart) > 0 {
-				<section class="list-group" aria-labelledby="cart-title">
+				<section class="list-group" aria-labelledby="cart-title" data-cart>
 					<div class="list-group__head">
 						<h2 class="section-title" id="cart-title">{ i18n.T(ctx, "groceries.inCart") }</h2>
 						<a
@@ -102,13 +103,17 @@ templ GroceriesRegion(v GroceriesView) {
 					</div>
 					<ul class="chips" role="list">
 						for _, e := range v.Cart {
-							<li>
-								<form method="post" action={ templ.SafeURL("/groceries/entries/" + e.ID + "/uncheck") } data-on:submit={ postForm("/groceries/entries/" + e.ID + "/uncheck") }>
+							<li data-cart-entry={ e.ID } data-group={ e.GroupID } data-group-name={ e.Group }>
+								<form method="post" action={ templ.SafeURL("/groceries/entries/" + e.ID + "/uncheck") } data-on:submit={ postOp("/groceries/entries/" + e.ID + "/uncheck") }>
 									<button type="submit" class="chip chip--done" aria-label={ i18n.T(ctx, "groceries.putBack", e.Name) }>
 										@iconCheck(18)
 										{ e.Name }
 									</button>
 								</form>
+								// The row a queued "put back" shows (offline.js).
+								<template>
+									@entryRow(e)
+								</template>
 							</li>
 						}
 					</ul>
@@ -120,9 +125,9 @@ templ GroceriesRegion(v GroceriesView) {
 					<ul class="chips" role="list">
 						for _, it := range v.Usual {
 							<li>
-								<form method="post" action={ templ.SafeURL("/groceries/lists/" + v.List.ID + "/entries") } data-on:submit={ postForm("/groceries/lists/" + v.List.ID + "/entries") }>
+								<form method="post" action={ templ.SafeURL("/groceries/lists/" + v.List.ID + "/entries") } data-on:submit={ postOp("/groceries/lists/" + v.List.ID + "/entries") }>
 									<input type="hidden" name="pick" value={ it.ID }/>
-									<button type="submit" class="chip chip--dashed" aria-label={ i18n.T(ctx, "groceries.addItem", it.Name) }>{ "+ " + it.Name }</button>
+									<button type="submit" class="chip chip--dashed" aria-label={ i18n.T(ctx, "groceries.addItem", it.Name) } data-item-name={ it.Name }>{ "+ " + it.Name }</button>
 								</form>
 							</li>
 						}
@@ -134,8 +139,8 @@ templ GroceriesRegion(v GroceriesView) {
 }
 
 templ entryRow(e EntryRow) {
-	<li class="entry">
-		<form class="entry__check" method="post" action={ templ.SafeURL("/groceries/entries/" + e.ID + "/check") } data-on:submit={ postForm("/groceries/entries/" + e.ID + "/check") }>
+	<li class="entry" data-entry={ e.ID } data-name={ e.Name }>
+		<form class="entry__check" method="post" action={ templ.SafeURL("/groceries/entries/" + e.ID + "/check") } data-on:submit={ postOp("/groceries/entries/" + e.ID + "/check") }>
 			<button type="submit" class="entry__main" aria-label={ entryLabel(ctx, e) }>
 				<span class={ tileClass(e.Color, "") } aria-hidden="true">@tileInner(e.Icon, e.Name)</span>
 				<span class="entry__text">
@@ -176,7 +181,7 @@ templ addBar(v GroceriesView) {
 			class="add-form"
 			method="post"
 			action={ templ.SafeURL("/groceries/lists/" + v.List.ID + "/entries") }
-			data-on:submit={ postForm("/groceries/lists/" + v.List.ID + "/entries") }
+			data-on:submit={ postOp("/groceries/lists/" + v.List.ID + "/entries") }
 			novalidate
 		>
 			<label class="visually-hidden" for="add-input">{ i18n.T(ctx, "groceries.addLabel") }</label>
@@ -240,7 +245,7 @@ templ Suggestions(v SuggestView) {
 		<ul class="suggest__options" role="listbox" aria-label={ i18n.T(ctx, "groceries.suggest.matching") }>
 			for i, o := range v.Options {
 				<li role="option" data-attr:aria-selected={ selectedExpr(i) }>
-					<button type="submit" form="add-form" name="pick" value={ o.Pick } class="suggest__option">
+					<button type="submit" form="add-form" name="pick" value={ o.Pick } class="suggest__option" data-item-name={ joinNonEmpty(" ", v.Amount, o.Name) }>
 						<span class={ tileClass(o.Color, "sm") } aria-hidden="true">@tileInner(o.Icon, o.Name)</span>
 						<span class="suggest__text">
 							<span class="suggest__name">
@@ -412,7 +417,7 @@ templ entryEditForm(v EntryEditView, modal bool) {
 		id="entry-remove"
 		method="post"
 		action={ templ.SafeURL("/groceries/entries/" + v.ID + "/remove") }
-		data-on:submit={ postForm("/groceries/entries/" + v.ID + "/remove") }
+		data-on:submit={ postOp("/groceries/entries/" + v.ID + "/remove") }
 	></form>
 	if !modal {
 		<p><a href={ templ.SafeURL("/groceries/lists/" + v.ListID) }>{ i18n.T(ctx, "groceries.backToList") }</a></p>

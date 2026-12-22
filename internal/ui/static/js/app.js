@@ -276,6 +276,12 @@ function setupCook() {
 
   // Steps. The server renders the requested one visible.
   let current = Math.max(0, steps.findIndex((s) => !s.classList.contains("cook__step--off")));
+  if (document.documentElement.dataset.savedAt) {
+    // A saved copy is always at the first step; the address has the step.
+    const n = Number(new URL(location.href).searchParams.get("step"));
+    if (n >= 1 && n <= steps.length) current = n - 1;
+    steps.forEach((s, j) => s.classList.toggle("cook__step--off", j !== current));
+  }
   const goTo = (i) => {
     if (i < 0 || i >= steps.length) return;
     current = i;
@@ -473,10 +479,12 @@ function installHint(dialog) {
 }
 
 function registerServiceWorker() {
-  if (!("serviceWorker" in navigator)) return;
+  // With offline use turned off, installed service workers fetch their
+  // replacement by themselves, which removes them.
+  if (!("serviceWorker" in navigator) || !("offline" in document.documentElement.dataset)) return;
   navigator.serviceWorker.register("/sw.js").catch(() => {
     // Not installable here (e.g. plain HTTP on a LAN address); the app
-    // works the same.
+    // works the same while it has a connection.
   });
 }
 
@@ -628,7 +636,7 @@ function pickNames(ids) {
   }
 }
 
-window.mise = { installHint, plan, pickNames };
+window.mise = { ...window.mise, installHint, plan, pickNames };
 
 // ---- Delegated handlers ----
 

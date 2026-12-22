@@ -1,0 +1,131 @@
+package ui
+
+import "github.com/raphi011/mise/internal/i18n"
+
+// OfflinePath is the page the service worker shows in place of one it has
+// no copy of.
+const OfflinePath = "/offline"
+
+// offlineBar is the strip at the top of a page that says it is a saved
+// copy, that the connection is gone or how much waits to be sent.
+// offline.js shows and words it; {t}, {n} and {name} are its to fill in.
+templ offlineBar() {
+	<div
+		id="offline-bar"
+		class="offline-bar"
+		role="status"
+		hidden
+		data-saved-text={ i18n.T(ctx, "offline.bar.saved", "{t}") }
+		data-slow-text={ i18n.T(ctx, "offline.bar.slow", "{t}") }
+		data-waiting-one-text={ i18n.T(ctx, "offline.bar.waitingOne") }
+		data-waiting-text={ i18n.T(ctx, "offline.bar.waiting", "{n}") }
+		data-needs-text={ i18n.T(ctx, "offline.bar.needs") }
+		data-back-text={ i18n.T(ctx, "offline.bar.back") }
+		data-gone-text={ i18n.T(ctx, "offline.bar.gone", "{name}") }
+		data-failed-text={ i18n.T(ctx, "offline.bar.failed", "{name}") }
+		data-search-text={ i18n.T(ctx, "offline.search.note") }
+	>
+		<span data-bar-text></span>
+		<a class="offline-bar__reload" href="" data-bar-reload hidden>{ i18n.T(ctx, "offline.bar.reload") }</a>
+	</div>
+}
+
+// offlineLeave asks before what is queued on the device is lost. It is on
+// the pages that sign out or change household.
+templ offlineLeave() {
+	<template id="offline-leave">
+		<dialog class="confirm-dialog" role="alertdialog" aria-labelledby="offline-leave-title" aria-describedby="offline-leave-body">
+			<h2 class="sheet__title" id="offline-leave-title">{ i18n.T(ctx, "offline.leave.title") }</h2>
+			<p class="confirm-dialog__body" id="offline-leave-body">{ i18n.T(ctx, "offline.leave.body") }</p>
+			<div class="confirm-dialog__actions">
+				<button type="button" class="btn btn--destructive btn--block btn--tall" data-leave="yes">{ i18n.T(ctx, "offline.leave.confirm") }</button>
+				<button type="button" class="btn btn--secondary btn--block btn--tall" data-leave="no" autofocus>{ i18n.T(ctx, "offline.leave.cancel") }</button>
+			</div>
+		</dialog>
+	</template>
+}
+
+// OfflinePage stands in for a page the device has no copy of.
+templ OfflinePage(p Page) {
+	@Layout(p) {
+		<section class="empty" data-offline-page>
+			<p>{ i18n.T(ctx, "offline.page.body") }</p>
+			<p hidden data-offline-base><a href="">{ i18n.T(ctx, "offline.page.servings") }</a></p>
+			<p><a href="/groceries">{ i18n.T(ctx, "offline.page.groceries") }</a></p>
+			<p><a href="/recipes/search">{ i18n.T(ctx, "offline.page.recipes") }</a></p>
+		</section>
+	}
+}
+
+// waitingAdds lists what was added here and has not reached the server. It
+// sits outside the live region: offline.js alone fills it. The templates
+// are the pieces it shows queued changes with.
+templ waitingAdds() {
+	<section id="waiting" class="list-group" aria-labelledby="waiting-title" hidden>
+		<div class="list-group__head">
+			<h2 class="section-title" id="waiting-title">{ i18n.T(ctx, "offline.waiting.title") }</h2>
+		</div>
+		<ul class="list entries" role="list" data-waiting-list></ul>
+	</section>
+	<template id="waiting-row">
+		<li class="entry entry--waiting">
+			<button type="button" class="entry__main" data-waiting-check data-label={ i18n.T(ctx, "groceries.checkOff", "{name}") }>
+				<span class="tile tile--dashed" aria-hidden="true"></span>
+				<span class="entry__text">
+					<span class="entry__name"></span>
+					<span class="entry__meta" data-waiting-note>{ i18n.T(ctx, "offline.waiting.note") }</span>
+				</span>
+				<span class="entry__box" aria-hidden="true"></span>
+			</button>
+			<button type="button" class="entry__more" data-waiting-edit hidden data-label={ i18n.T(ctx, "groceries.edit", "{name}") }>
+				@iconEdit()
+			</button>
+			<button type="button" class="entry__more" data-waiting-remove data-label={ i18n.T(ctx, "offline.waiting.remove", "{name}") }>
+				@iconClose()
+			</button>
+		</li>
+	</template>
+	<template id="waiting-cart">
+		<section class="list-group" data-cart>
+			<div class="list-group__head">
+				<h2 class="section-title">{ i18n.T(ctx, "groceries.inCart") }</h2>
+			</div>
+			<ul class="chips" role="list"></ul>
+		</section>
+	</template>
+	<template id="waiting-chip">
+		<li>
+			<form method="post">
+				<button type="submit" class="chip chip--done" data-label={ i18n.T(ctx, "groceries.putBack", "{name}") }>
+					@iconCheck(18)
+					<span data-chip-name></span>
+				</button>
+			</form>
+		</li>
+	</template>
+	<template id="waiting-group">
+		<section class="list-group">
+			<div class="list-group__head">
+				<h2 class="section-title"></h2>
+			</div>
+			<ul class="list entries" role="list"></ul>
+		</section>
+	</template>
+	<template id="waiting-entry">
+		<dialog class="sheet-dialog" aria-labelledby="waiting-entry-title">
+			<div class="sheet__head">
+				<h2 class="sheet__title" id="waiting-entry-title"></h2>
+				<button type="button" class="icon-btn" aria-label={ i18n.T(ctx, "groceries.edit.close") } data-entry-close>
+					@iconClose()
+				</button>
+			</div>
+			<p class="muted">{ i18n.T(ctx, "offline.entry.body") }</p>
+			<form method="post">
+				<button type="submit" class="btn btn--destructive btn--block">
+					@iconTrash()
+					{ i18n.T(ctx, "groceries.edit.remove") }
+				</button>
+			</form>
+		</dialog>
+	</template>
+}

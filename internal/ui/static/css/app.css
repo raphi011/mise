@@ -231,7 +231,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   :root { --nav-height: 0px; }
 
   .nav {
-    inset: 0 auto 0 0;
+    inset: var(--bar-height, 0px) auto 0 0;
     width: 88px;
     height: auto;
     display: flex;
@@ -942,7 +942,7 @@ a.list__link:hover, summary.list__link:hover { color: var(--ink); background: va
 
   .settings-nav {
     position: sticky;
-    top: 32px;
+    top: calc(32px + var(--bar-height, 0px));
     flex: 0 0 220px;
     display: flex;
     flex-direction: column;
@@ -2078,7 +2078,7 @@ a.menu__item:hover { color: var(--ink); background: var(--surface-2); }
 @media (min-width: 900px) {
   .readonly-recipe__title { font-size: 44px; }
   .readonly-recipe .recipe-hero__media { height: 300px; flex-basis: 420px; }
-  .recipe-section--card { position: sticky; top: 16px; }
+  .recipe-section--card { position: sticky; top: calc(16px + var(--bar-height, 0px)); }
 }
 @media print {
   .shared__head, .shared__foot { border: 0; }
@@ -3680,3 +3680,40 @@ details.import-activity:not([open]) { gap: 0; }
 .discover-preview__note svg { flex-shrink: 0; margin-top: 2px; color: var(--muted); }
 .discover-preview__action { display: flex; flex-direction: column; align-items: flex-end; gap: var(--space-2); }
 .discover-preview__action .discover-hit__action { margin-right: 0; }
+
+/* Offline: the bar that says a page is a saved copy or what waits to be
+   sent, what cannot be used without a connection, and queued adds. */
+.offline-bar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 36px;
+  padding: calc(6px + env(safe-area-inset-top)) var(--gutter) 6px;
+  background: var(--amber-soft);
+  color: var(--amber-ink);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: center;
+}
+
+/* What sticks to the top of a wide window goes below the bar. */
+body:has(> .offline-bar:not([hidden])) { --bar-height: 36px; }
+
+.offline-bar[hidden], .offline-bar__reload[hidden] { display: none; }
+.offline-bar__reload { color: inherit; font-weight: 700; }
+
+[data-needs-net] { opacity: 0.45; cursor: not-allowed; }
+
+/* offline.js hides what queued changes take off the list. */
+.groceries [hidden] { display: none; }
+
+button.entry__more { border: none; background: transparent; cursor: pointer; }
+.entry--waiting { scroll-margin: 60px 0 calc(var(--nav-height) + 90px); }
+.entry--waiting .entry__box { border-style: dashed; }
+.entry--checked .entry__name { color: var(--muted); text-decoration: line-through; }
+.entry--checked .entry__box { border: 2px solid var(--herb); background: var(--herb); }
+.entry--error .entry__meta { color: var(--coral); }

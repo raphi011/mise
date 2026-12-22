@@ -245,3 +245,15 @@ func TestParseBaseURL(t *testing.T) {
 		}
 	}
 }
+
+func TestOffline(t *testing.T) {
+	for v, noOffline := range map[string]bool{"": false, "true": false, "false": true} {
+		cfg, err := Load(nil, envMap(map[string]string{"MISE_OFFLINE": v}))
+		if err != nil || cfg.NoOffline != noOffline {
+			t.Errorf("MISE_OFFLINE=%q: NoOffline %v, %v; want %v", v, cfg.NoOffline, err, noOffline)
+		}
+	}
+	if _, err := Load(nil, envMap(map[string]string{"MISE_OFFLINE": "maybe"})); err == nil {
+		t.Error("MISE_OFFLINE=maybe accepted")
+	}
+}

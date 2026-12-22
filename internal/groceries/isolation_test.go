@@ -72,6 +72,7 @@ func TestHouseholdIsolation(t *testing.T) {
 			}
 		}
 
+		sharedOp := op(1)
 		for _, pair := range []struct{ own, other fixture }{{a, b}, {b, a}} {
 			own, other := pair.own, pair.other
 			s, sc := own.s, own.sc
@@ -158,6 +159,18 @@ func TestHouseholdIsolation(t *testing.T) {
 			notFound("Uncheck(other)", err)
 			_, err = s.Remove(ctx, sc, other.open.ID)
 			notFound("Remove(other)", err)
+			_, err = s.CheckOnce(ctx, sc, op(1), other.open.ID)
+			notFound("CheckOnce(other)", err)
+			_, err = s.UncheckOnce(ctx, sc, op(1), other.inCart.ID)
+			notFound("UncheckOnce(other)", err)
+			_, err = s.RemoveOnce(ctx, sc, op(1), other.open.ID)
+			notFound("RemoveOnce(other)", err)
+			_, err = s.AddOnce(ctx, sc, op(1), AddInput{ListID: other.list.ID, Name: "x", AddedBy: own.hh.Admin}, AddOpen)
+			notFound("AddOnce(other list)", err)
+			// The same ID in the other household is another write.
+			if out, err := s.CheckOnce(ctx, sc, sharedOp, own.inCart.ID); err != nil || out.Repeat {
+				t.Errorf("CheckOnce with an ID the other household used: %+v, %v", out, err)
+			}
 			_, err = s.Restore(ctx, sc, other.removed.ID)
 			notFound("Restore(other)", err)
 			_, err = s.ClearCart(ctx, sc, other.list.ID)

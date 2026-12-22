@@ -139,6 +139,10 @@ type AddInput struct {
 	// entry, and returns that entry: a repeated "put it on the list" adds
 	// nothing.
 	IfAbsent bool
+	// Checked puts the item straight into the cart as an entry of its own,
+	// for something bought before its add reached the server. It never
+	// merges: checking off an entry others wanted more of is not implied.
+	Checked bool
 }
 
 // Added describes the result of Add.
@@ -238,7 +242,7 @@ func (s *Service) AddTx(ctx context.Context, q store.Querier, sc store.Scoped, i
 		e, err := getEntry(ctx, q.Reader, sc, open[0].ID)
 		return Added{Entry: e, Present: true}, err
 	}
-	if len(open) == 1 {
+	if len(open) == 1 && !in.Checked {
 		cur := Amount{Quantity: open[0].Quantity, Unit: deref(open[0].Unit), Text: open[0].AmountText}
 		if sum, ok := merge(cur, in.Amount, in.Lang); ok {
 			id, out.Merged = open[0].ID, true
@@ -257,6 +261,11 @@ func (s *Service) AddTx(ctx context.Context, q store.Querier, sc store.Scoped, i
 			in.RecipeID, now, now); err != nil {
 			return Added{}, err
 		}
+	}
+	if in.Checked {
+		e, err := s.checkTx(ctx, q, sc, id)
+		out.Entry = e
+		return out, err
 	}
 	e, err := getEntry(ctx, q.Reader, sc, id)
 	out.Entry = e
@@ -403,121 +412,15 @@ func affected(r sql.Result) (bool, error) {
 	return n > 0, err
 }
 
-// Check puts an entry in the cart and counts a purchase of its item. It is
-// idempotent. Undo with Uncheck.
-func (s *Service) Check(ctx context.Context, sc store.Scoped, id uuid.UUID) (Entry, error) {
-	var e Entry
-	err := sc.Tx(ctx, func(ctx context.Context, q store.Querier) error {
-		var err error
-		if e, err = getEntry(ctx, q.Reader, sc, id); err != nil {
-			return err
-		}
-		if e.Checked() {
-			return nil
-		}
-		now := s.clock()
-		hh := sc.HouseholdID()
-		// Conditional, so a concurrent Check (a double tap, two shoppers)
-		// counts the purchase once: on Postgres the second update waits for
-		// the first and then finds the entry checked.
-		res, err := q.Exec(ctx, `UPDATE list_entries SET checked_at = ?, updated_at = ?
-			WHERE household_id = ? AND id = ? AND checked_at IS NULL AND deleted_at IS NULL`, now, now, hh, id)
-		if err != nil {
-			return err
-		}
-		if changed, err := affected(res); err != nil || !changed {
-			if err == nil {
-				e, err = getEntry(ctx, q.Reader, sc, id)
-			}
-			return err
-		}
-		if _, err := q.Exec(ctx, `UPDATE items SET purchase_count = purchase_count + 1, last_purchased_at = ?, updated_at = ?
-			WHERE household_id = ? AND id = ?`, now, now, hh, e.ItemID); err != nil {
-			return err
-		}
-		e.CheckedAt = &now.Time
-		return nil
-	})
-	if err != nil {
-		return Entry{}, err
-	}
-	s.publish(sc, listChanged(e.ListID))
-	return e, nil
-}
+// entryTx is a change to one entry inside a transaction.
+type entryTx func(ctx context.Context, q store.Querier, sc store.Scoped, id uuid.UUID) (Entry, error)
 
-// Uncheck takes an entry out of the cart and back onto the list, and takes
-// back the purchase Check counted. It is idempotent.
-func (s *Service) Uncheck(ctx context.Context, sc store.Scoped, id uuid.UUID) (Entry, error) {
+// entryWrite runs write in its own transaction and publishes the change.
+func (s *Service) entryWrite(ctx context.Context, sc store.Scoped, id uuid.UUID, write entryTx) (Entry, error) {
 	var e Entry
 	err := sc.Tx(ctx, func(ctx context.Context, q store.Querier) error {
 		var err error
-		if e, err = getEntry(ctx, q.Reader, sc, id); err != nil {
-			return err
-		}
-		if !e.Checked() {
-			return nil
-		}
-		checkedAt := store.T(*e.CheckedAt)
-		now := s.clock()
-		hh := sc.HouseholdID()
-		// Conditional on the check this read saw, so concurrent Unchecks
-		// take back one purchase.
-		res, err := q.Exec(ctx, `UPDATE list_entries SET checked_at = NULL, updated_at = ?
-			WHERE household_id = ? AND id = ? AND checked_at = ?`, now, hh, id, checkedAt)
-		if err != nil {
-			return err
-		}
-		if changed, err := affected(res); err != nil || !changed {
-			if err == nil {
-				e, err = getEntry(ctx, q.Reader, sc, id)
-			}
-			return err
-		}
-		// The item's last purchase falls back to its latest other checked
-		// entry if this check was the last purchase.
-		var last *store.Time
-		if err := q.QueryRow(ctx, `SELECT last_purchased_at FROM items WHERE household_id = ? AND id = ?`, hh, e.ItemID).Scan(&last); err != nil {
-			return err
-		}
-		if last != nil && last.Equal(checkedAt.Time) {
-			last = nil
-			var prev []store.Time
-			if err := q.Select(ctx, &prev, `SELECT checked_at FROM list_entries
-				WHERE household_id = ? AND item_id = ? AND checked_at IS NOT NULL ORDER BY checked_at DESC LIMIT 1`,
-				hh, e.ItemID); err != nil {
-				return err
-			}
-			if len(prev) == 1 {
-				last = &prev[0]
-			}
-		}
-		if _, err := q.Exec(ctx, `UPDATE items SET
-				purchase_count = CASE WHEN purchase_count > 0 THEN purchase_count - 1 ELSE 0 END,
-				last_purchased_at = ?, updated_at = ?
-			WHERE household_id = ? AND id = ?`, last, now, hh, e.ItemID); err != nil {
-			return err
-		}
-		e.CheckedAt = nil
-		return nil
-	})
-	if err != nil {
-		return Entry{}, err
-	}
-	s.publish(sc, listChanged(e.ListID))
-	return e, nil
-}
-
-// Remove takes an entry off its list. Undo with Restore within UndoWindow.
-func (s *Service) Remove(ctx context.Context, sc store.Scoped, id uuid.UUID) (Entry, error) {
-	var e Entry
-	err := sc.Tx(ctx, func(ctx context.Context, q store.Querier) error {
-		var err error
-		if e, err = getEntry(ctx, q.Reader, sc, id); err != nil {
-			return err
-		}
-		now := s.clock()
-		_, err = q.Exec(ctx, `UPDATE list_entries SET deleted_at = ?, updated_at = ? WHERE household_id = ? AND id = ?`,
-			now, now, sc.HouseholdID(), id)
+		e, err = write(ctx, q, sc, id)
 		return err
 	})
 	if err != nil {
@@ -525,6 +428,118 @@ func (s *Service) Remove(ctx context.Context, sc store.Scoped, id uuid.UUID) (En
 	}
 	s.publish(sc, listChanged(e.ListID))
 	return e, nil
+}
+
+// Check puts an entry in the cart and counts a purchase of its item. It is
+// idempotent. Undo with Uncheck.
+func (s *Service) Check(ctx context.Context, sc store.Scoped, id uuid.UUID) (Entry, error) {
+	return s.entryWrite(ctx, sc, id, s.checkTx)
+}
+
+func (s *Service) checkTx(ctx context.Context, q store.Querier, sc store.Scoped, id uuid.UUID) (Entry, error) {
+	e, err := getEntry(ctx, q.Reader, sc, id)
+	if err != nil {
+		return Entry{}, err
+	}
+	if e.Checked() {
+		return e, nil
+	}
+	now := s.clock()
+	hh := sc.HouseholdID()
+	// Conditional, so a concurrent Check (a double tap, two shoppers)
+	// counts the purchase once: on Postgres the second update waits for
+	// the first and then finds the entry checked.
+	res, err := q.Exec(ctx, `UPDATE list_entries SET checked_at = ?, updated_at = ?
+		WHERE household_id = ? AND id = ? AND checked_at IS NULL AND deleted_at IS NULL`, now, now, hh, id)
+	if err != nil {
+		return e, err
+	}
+	if changed, err := affected(res); err != nil || !changed {
+		if err == nil {
+			e, err = getEntry(ctx, q.Reader, sc, id)
+		}
+		return e, err
+	}
+	if _, err := q.Exec(ctx, `UPDATE items SET purchase_count = purchase_count + 1, last_purchased_at = ?, updated_at = ?
+		WHERE household_id = ? AND id = ?`, now, now, hh, e.ItemID); err != nil {
+		return e, err
+	}
+	e.CheckedAt = &now.Time
+	return e, nil
+}
+
+// Uncheck takes an entry out of the cart and back onto the list, and takes
+// back the purchase Check counted. It is idempotent.
+func (s *Service) Uncheck(ctx context.Context, sc store.Scoped, id uuid.UUID) (Entry, error) {
+	return s.entryWrite(ctx, sc, id, s.uncheckTx)
+}
+
+func (s *Service) uncheckTx(ctx context.Context, q store.Querier, sc store.Scoped, id uuid.UUID) (Entry, error) {
+	e, err := getEntry(ctx, q.Reader, sc, id)
+	if err != nil {
+		return Entry{}, err
+	}
+	if !e.Checked() {
+		return e, nil
+	}
+	checkedAt := store.T(*e.CheckedAt)
+	now := s.clock()
+	hh := sc.HouseholdID()
+	// Conditional on the check this read saw, so concurrent Unchecks
+	// take back one purchase.
+	res, err := q.Exec(ctx, `UPDATE list_entries SET checked_at = NULL, updated_at = ?
+		WHERE household_id = ? AND id = ? AND checked_at = ?`, now, hh, id, checkedAt)
+	if err != nil {
+		return e, err
+	}
+	if changed, err := affected(res); err != nil || !changed {
+		if err == nil {
+			e, err = getEntry(ctx, q.Reader, sc, id)
+		}
+		return e, err
+	}
+	// The item's last purchase falls back to its latest other checked
+	// entry if this check was the last purchase.
+	var last *store.Time
+	if err := q.QueryRow(ctx, `SELECT last_purchased_at FROM items WHERE household_id = ? AND id = ?`, hh, e.ItemID).Scan(&last); err != nil {
+		return e, err
+	}
+	if last != nil && last.Equal(checkedAt.Time) {
+		last = nil
+		var prev []store.Time
+		if err := q.Select(ctx, &prev, `SELECT checked_at FROM list_entries
+			WHERE household_id = ? AND item_id = ? AND checked_at IS NOT NULL ORDER BY checked_at DESC LIMIT 1`,
+			hh, e.ItemID); err != nil {
+			return e, err
+		}
+		if len(prev) == 1 {
+			last = &prev[0]
+		}
+	}
+	if _, err := q.Exec(ctx, `UPDATE items SET
+			purchase_count = CASE WHEN purchase_count > 0 THEN purchase_count - 1 ELSE 0 END,
+			last_purchased_at = ?, updated_at = ?
+		WHERE household_id = ? AND id = ?`, last, now, hh, e.ItemID); err != nil {
+		return e, err
+	}
+	e.CheckedAt = nil
+	return e, nil
+}
+
+// Remove takes an entry off its list. Undo with Restore within UndoWindow.
+func (s *Service) Remove(ctx context.Context, sc store.Scoped, id uuid.UUID) (Entry, error) {
+	return s.entryWrite(ctx, sc, id, s.removeTx)
+}
+
+func (s *Service) removeTx(ctx context.Context, q store.Querier, sc store.Scoped, id uuid.UUID) (Entry, error) {
+	e, err := getEntry(ctx, q.Reader, sc, id)
+	if err != nil {
+		return Entry{}, err
+	}
+	now := s.clock()
+	_, err = q.Exec(ctx, `UPDATE list_entries SET deleted_at = ?, updated_at = ? WHERE household_id = ? AND id = ?`,
+		now, now, sc.HouseholdID(), id)
+	return e, err
 }
 
 // Restore undoes Remove within UndoWindow. It returns ErrNotFound when the

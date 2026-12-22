@@ -305,11 +305,14 @@ func (s *Server) recipePage(w http.ResponseWriter, r *http.Request) {
 		s.notFound(w, r)
 		return
 	}
-	if event, ok := s.takeCookedFlash(w, r, recipeID); ok {
+	if isBackground(r) {
+		// The one-time toasts are for the page the member opens.
+	} else if event, ok := s.takeCookedFlash(w, r, recipeID); ok {
 		t := cookedToast(ctx, recipeID, event, r.URL.RequestURI())
 		v.Toast = &t
-	}
-	if s.takeImportedFlash(w, r, recipeID) {
+		notStorable(w)
+	} else if s.takeImportedFlash(w, r, recipeID) {
+		notStorable(w)
 		v.Toast = &ui.Toast{Key: strconv.FormatInt(time.Now().UnixNano(), 36), Message: i18n.T(ctx, "import.toast.noPhoto")}
 	}
 	p := s.page(r, v.Name, ui.NavRecipes)

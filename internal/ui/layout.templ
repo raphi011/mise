@@ -56,6 +56,10 @@ type Page struct {
 	// build from a public page; Image must be an absolute URL.
 	Description string
 	Image       string
+	// Viewer names the signed-in user in their household, for what the
+	// device keeps offline; Offline allows it to keep anything.
+	Viewer  string
+	Offline bool
 }
 
 func fontFaces() string {
@@ -72,6 +76,10 @@ templ document(p Page) {
 		if p.Theme == "light" || p.Theme == "dark" {
 			data-theme={ p.Theme }
 		}
+		if p.Viewer != "" {
+			data-viewer={ p.Viewer }
+		}
+		data-offline?={ p.Offline && !p.Public }
 	>
 		<head>
 			<meta charset="utf-8"/>
@@ -117,10 +125,14 @@ templ document(p Page) {
 			<link rel="stylesheet" href={ Asset("css/app.css") }/>
 			if !p.Public {
 				<script type="module" src={ Asset("js/app.js") }></script>
+				<script type="module" src={ Asset("js/offline.js") }></script>
 				<script type="module" src={ Asset("js/datastar.js") }></script>
 			}
 		</head>
 		<body>
+			if p.Viewer != "" && !p.Public {
+				@offlineBar()
+			}
 			{ children... }
 		</body>
 	</html>
@@ -169,6 +181,9 @@ templ Layout(p Page) {
 		</div>
 		if p.Households != nil {
 			@householdSheet(p.Households)
+		}
+		if p.Active == NavSettings || p.Households != nil {
+			@offlineLeave()
 		}
 	}
 }

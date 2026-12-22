@@ -484,3 +484,42 @@ func TestSweepOAuth(t *testing.T) {
 		}
 	})
 }
+
+// TestSweepOps checks that a device's write is remembered until
+// OpRetention, so sending it again within that time changes nothing.
+func TestSweepOps(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.DB) {
+		ctx := t.Context()
+		now := time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC)
+		clock := func() time.Time { return now }
+		g := groceries.New(nil, clock)
+		hh := storetest.NewHousehold(t, db, "home")
+		sc := db.ScopeFor(hh.ID)
+		list, err := g.Start(ctx, sc, groceries.Defaults{ListName: "List"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		op := groceries.Op{ID: store.NewID(), Revision: 1}
+		send := func() groceries.Outcome {
+			t.Helper()
+			out, err := g.AddOnce(ctx, sc, op, groceries.AddInput{ListID: list.ID, Name: "milk", AddedBy: hh.Admin, Lang: language.English}, groceries.AddOpen)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return out
+		}
+		send()
+		s := NewSweeper(db, slog.New(slog.DiscardHandler), clock, 0)
+		now = now.Add(groceries.OpRetention - time.Minute)
+		if got, err := s.Sweep(ctx); err != nil || got.Ops != 0 {
+			t.Fatalf("early sweep: %+v, %v", got, err)
+		}
+		if !send().Repeat {
+			t.Error("write applied again within OpRetention")
+		}
+		now = now.Add(2 * time.Minute)
+		if got, err := s.Sweep(ctx); err != nil || got.Ops != 1 {
+			t.Fatalf("sweep: %+v, %v", got, err)
+		}
+	})
+}

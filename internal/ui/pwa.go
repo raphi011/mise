@@ -13,6 +13,12 @@ import (
 //go:embed sw.js
 var ServiceWorker []byte
 
+// ServiceWorkerOff replaces ServiceWorker when offline use is turned off:
+// it deletes what the other one stored and unregisters itself.
+//
+//go:embed sw_off.js
+var ServiceWorkerOff []byte
+
 // Ground colours of the light and dark themes, for the browser's and the
 // installed app's chrome.
 const (

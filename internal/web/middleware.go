@@ -172,11 +172,16 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 // noStoreSignedIn keeps responses to signed-in requests out of caches, so
 // the back button does not show a household's pages after signing out on
 // a shared device. Handlers that set their own Cache-Control (images)
-// replace it.
+// replace it. The service worker keeps offline copies regardless, but only
+// of storable pages and only until the viewer in viewerHeader changes.
 func noStoreSignedIn(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := auth.FromContext(r.Context()); ok {
+		if id, ok := auth.FromContext(r.Context()); ok {
 			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set(viewerHeader, viewerKey(id))
+		} else if !isInfra(r.URL.Path) && !isShare(r.URL.Path) && !isAPI(r.URL.Path) && !isMachine(r.URL.Path) {
+			// The session was looked for and is over (see skipSession).
+			w.Header().Set(viewerHeader, noViewer)
 		}
 		next.ServeHTTP(w, r)
 	})
