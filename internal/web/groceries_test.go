@@ -90,6 +90,24 @@ func (b *browser) datastar(method, path string, form url.Values) page {
 	return b.do(req)
 }
 
+// navigatesTo are the parts of a Datastar event that sends the browser to
+// path: an element with an expression, never a script, which the
+// Content-Security-Policy blocks.
+func navigatesTo(path string) []string {
+	return []string{"selector body\n", "mode append\n", `data-navigate="` + path + `"`, "window.location.assign("}
+}
+
+// expectNavigate fails unless p is a Datastar response that sends the
+// browser to path.
+func (p page) expectNavigate(t *testing.T, what, path string) {
+	t.Helper()
+	p.expect(t, what, http.StatusOK)
+	contains(t, what, p.body, navigatesTo(path)...)
+	if strings.Contains(p.body, "<script") {
+		t.Errorf("%s: sends a script, which the Content-Security-Policy blocks:\n%s", what, p.body)
+	}
+}
+
 // stream is an open live SSE stream.
 type stream struct {
 	t      *testing.T

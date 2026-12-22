@@ -669,14 +669,19 @@ func plannedLine(ctx context.Context, dates []store.Date) string {
 	return i18n.T(ctx, "recipes.delete.planned", joinNames(ctx, days))
 }
 
-// redirect sends the browser to target: Datastar by script, a form post by
+// navigate sends a Datastar page to target, a path on this server.
+func navigate(sse *datastar.ServerSentEventGenerator, target string) error {
+	return sse.PatchElementTempl(ui.Navigate(target), datastar.WithSelector("body"), datastar.WithModeAppend())
+}
+
+// redirect sends the browser to target: Datastar by a patch, a form post by
 // 303.
 func (s *Server) redirect(w http.ResponseWriter, r *http.Request, target string) {
 	if !isDatastar(r) {
 		seeOther(w, r, target)
 		return
 	}
-	s.sendPatches(w, r, func(sse *datastar.ServerSentEventGenerator) error { return sse.Redirect(target) })
+	s.sendPatches(w, r, func(sse *datastar.ServerSentEventGenerator) error { return navigate(sse, target) })
 }
 
 func (s *Server) deleteRecipe(w http.ResponseWriter, r *http.Request) {

@@ -1,0 +1,9 @@
+package ui
+
+// Navigate sends the browser to href, a path on this server, once Datastar
+// appends it to the page. The Content-Security-Policy blocks the inline
+// script of datastar-go's Redirect; it allows Datastar's expressions. The
+// timeout lets Datastar finish the patch first.
+templ Navigate(href string) {
+	<div hidden data-navigate={ href } data-init="setTimeout(() => window.location.assign(el.dataset.navigate)); el.remove()"></div>
+}

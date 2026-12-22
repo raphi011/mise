@@ -375,6 +375,9 @@ func TestRecipePagesWithoutJavaScript(t *testing.T) {
 	}
 	anna.post("/recipes/"+id+"/restore", nil).expect(t, "restore", http.StatusSeeOther, "/recipes/sticky-tofu")
 	anna.open("/recipes/"+id).expect(t, "restored", http.StatusOK)
+	anna.datastar(http.MethodPost, "/recipes/"+id+"/delete", nil).expectNavigate(t, "delete with Datastar", "/recipes?deleted="+id)
+	anna.datastar(http.MethodPost, "/recipes/"+id+"/restore", nil).expectNavigate(t, "restore with Datastar", "/recipes/sticky-tofu")
+	anna.open("/recipes/"+id).expect(t, "restored with Datastar", http.StatusOK)
 
 	// The list row names the recipe.
 	toggle := toggleFor(t, anna.open("/recipes/"+id).body, "Firm tofu")

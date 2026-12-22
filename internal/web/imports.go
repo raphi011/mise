@@ -610,13 +610,13 @@ func (s *Server) importLive(w http.ResponseWriter, r *http.Request, sc store.Sco
 		Refresh: func(ctx context.Context, sse *datastar.ServerSentEventGenerator) error {
 			job, err := s.ai.Job(ctx, sc, id.UserID, jobID)
 			if errors.Is(err, ai.ErrJobNotFound) {
-				return sse.Redirect("/recipes")
+				return navigate(sse, "/recipes")
 			}
 			if err != nil {
 				return err
 			}
 			if !job.Active() {
-				return sse.Redirect(ui.ImportHref(jobID.String()))
+				return navigate(sse, ui.ImportHref(jobID.String()))
 			}
 			return sse.PatchElementTempl(ui.ImportRunningRegion(runningView(ctx, job)))
 		},
