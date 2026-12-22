@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"golang.org/x/text/language"
@@ -134,6 +135,61 @@ func TestAddOnceStates(t *testing.T) {
 		m.Revision = 2
 		e.addOnce(t, m, l.ID, "1 lemons", AddRemoved)
 		want("merged add", "Lemons 4", "Lemons 2")
+	})
+}
+
+// Others may add to the entry an add made, before that is taken back or
+// bought. Their share stays on the list.
+func TestAddOnceShared(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.DB) {
+		e := newEnv(t, db, "home")
+		l, err := e.s.Start(t.Context(), e.sc, testDefaults)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tests := []struct {
+			name, mine, theirs string
+			state              AddState
+			open, cart         string
+		}{
+			{"removed", "1 milk", "2 milk", AddRemoved, "Milk 2", ""},
+			{"checked", "1 milk", "2 milk", AddChecked, "Milk 2", "Milk 1"},
+			{"removed, no amounts", "milk", "milk", AddRemoved, "Milk ", ""},
+			{"checked, no amounts", "milk", "milk", AddChecked, "", "Milk "},
+			{"removed, theirs without amount", "1 milk", "milk", AddRemoved, "Milk 1", ""},
+			{"removed, alone", "1 milk", "", AddRemoved, "", ""},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				o := op(1)
+				e.addOnce(t, o, l.ID, tt.mine, AddOpen)
+				e.clk.Add(time.Second)
+				if tt.theirs != "" {
+					e.add(t, l.ID, tt.theirs)
+				}
+				e.clk.Add(time.Second)
+				o.Revision = 2
+				e.addOnce(t, o, l.ID, tt.mine, tt.state)
+				if tt.state == AddRemoved {
+					// Taken out once, whatever else arrives.
+					o.Revision = 3
+					e.addOnce(t, o, l.ID, tt.mine, tt.state)
+				}
+				if open, cart := e.open(t, l.ID), e.cart(t, l.ID); open != tt.open || cart != tt.cart {
+					t.Errorf("open %q, cart %q; want %q and %q", open, cart, tt.open, tt.cart)
+				}
+				for _, g := range e.view(t, l.ID).Groups {
+					for _, en := range g.Entries {
+						if _, err := e.s.Remove(t.Context(), e.sc, en.ID); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				if _, err := e.s.ClearCart(t.Context(), e.sc, l.ID); err != nil {
+					t.Fatal(err)
+				}
+			})
+		}
 	})
 }
 

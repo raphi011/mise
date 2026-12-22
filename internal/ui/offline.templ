@@ -23,10 +23,14 @@ templ offlineBar() {
 		data-back-text={ i18n.T(ctx, "offline.bar.back") }
 		data-gone-text={ i18n.T(ctx, "offline.bar.gone", "{name}") }
 		data-failed-text={ i18n.T(ctx, "offline.bar.failed", "{name}") }
+		data-rejected-text={ i18n.T(ctx, "offline.bar.rejected", "{name}") }
+		data-list-gone-text={ i18n.T(ctx, "offline.bar.listGone", "{name}") }
 		data-search-text={ i18n.T(ctx, "offline.search.note") }
 	>
 		<span data-bar-text></span>
 		<a class="offline-bar__reload" href="" data-bar-reload hidden>{ i18n.T(ctx, "offline.bar.reload") }</a>
+		<a class="offline-bar__reload" href="" data-bar-edit hidden>{ i18n.T(ctx, "offline.bar.edit") }</a>
+		<button type="button" class="offline-bar__reload" data-bar-discard hidden>{ i18n.T(ctx, "offline.bar.discard") }</button>
 	</div>
 }
 

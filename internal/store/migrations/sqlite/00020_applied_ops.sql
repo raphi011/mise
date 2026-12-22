@@ -10,6 +10,7 @@ CREATE TABLE applied_ops (
     revision     INTEGER NOT NULL, -- the newest version of the write applied
     list_id      TEXT,
     entry_id     TEXT, -- the entry an add made; null when it merged into another
+    entry_at     TEXT, -- the entry's updated_at as the add left it; it differs once others changed it
     created_at   TEXT NOT NULL,
     updated_at   TEXT NOT NULL,
     PRIMARY KEY (household_id, id)

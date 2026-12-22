@@ -292,7 +292,11 @@ visited.
   while; installing mise to the home screen makes that less likely. iOS also
   sends waiting changes only while mise is open.
 - **Proxies** must pass the `Mise-*` request and response headers and must
-  not cache pages. A 502, 503 or 504 from the proxy counts as offline.
+  not cache pages. An error answer without `Mise-Viewer` counts as offline,
+  so visitors get their saved copy while mise restarts; 401 and 403 are let
+  through for proxies that ask to sign in.
+- **After an update** devices renew their copies of recipes 40 at a time while
+  mise is in use; until then the old ones keep working.
 
 To turn it off, set `MISE_OFFLINE=false` and restart. The service worker is
 then replaced by one that deletes the copies and removes itself the next

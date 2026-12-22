@@ -3704,7 +3704,7 @@ details.import-activity:not([open]) { gap: 0; }
 body:has(> .offline-bar:not([hidden])) { --bar-height: 36px; }
 
 .offline-bar[hidden], .offline-bar__reload[hidden] { display: none; }
-.offline-bar__reload { color: inherit; font-weight: 700; }
+.offline-bar__reload { padding: 0; border: none; background: none; color: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
 
 [data-needs-net] { opacity: 0.45; cursor: not-allowed; }
 

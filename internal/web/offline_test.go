@@ -163,9 +163,19 @@ func TestOfflineIndex(t *testing.T) {
 		t.Error("recipe was cooked, its version stayed")
 	}
 
+	// A device that has the current index is told so.
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/offline/index", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("If-None-Match", anna.get("/offline/index").header.Get("ETag"))
+	if p := anna.do(req); p.status != http.StatusNotModified || p.header.Get(viewerHeader) != v.Viewer {
+		t.Errorf("unchanged index: status %d, viewer %q", p.status, p.header.Get(viewerHeader))
+	}
+
 	// The service worker's load leaves the Undo toast for the member, and
 	// a page with a toast is not kept.
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+recipe, nil)
+	req, err = http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+recipe, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

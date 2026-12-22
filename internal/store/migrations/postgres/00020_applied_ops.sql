@@ -8,6 +8,7 @@ CREATE TABLE applied_ops (
     revision     integer NOT NULL,
     list_id      uuid,
     entry_id     uuid,
+    entry_at     timestamptz,
     created_at   timestamptz NOT NULL,
     updated_at   timestamptz NOT NULL,
     PRIMARY KEY (household_id, id)

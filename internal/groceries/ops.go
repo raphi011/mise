@@ -86,15 +86,18 @@ func (s *Service) claimOp(ctx context.Context, q store.Querier, sc store.Scoped,
 }
 
 func (s *Service) noteOp(ctx context.Context, q store.Querier, sc store.Scoped, op Op, listID uuid.UUID, entryID *uuid.UUID) error {
-	_, err := q.Exec(ctx, `UPDATE applied_ops SET list_id = ?, entry_id = ? WHERE household_id = ? AND id = ?`,
-		listID, entryID, sc.HouseholdID(), op.ID)
+	hh := sc.HouseholdID()
+	_, err := q.Exec(ctx, `UPDATE applied_ops SET list_id = ?, entry_id = ?,
+			entry_at = (SELECT updated_at FROM list_entries WHERE household_id = ? AND id = ?)
+		WHERE household_id = ? AND id = ?`, listID, entryID, hh, entryID, hh, op.ID)
 	return err
 }
 
 // AddOnce is Add for a write that may be sent again: a repeat adds nothing.
 // A newer revision brings the entry the first one made to state. An amount
 // that merged into an entry already on the list stays there: that entry is
-// not the add's alone to check off or remove.
+// not the add's alone to check off or remove. For the same reason amounts
+// others added to the add's own entry since stay on the list.
 func (s *Service) AddOnce(ctx context.Context, sc store.Scoped, op Op, in AddInput, state AddState) (Outcome, error) {
 	if op.IsZero() {
 		added, err := s.Add(ctx, sc, in)
@@ -115,16 +118,9 @@ func (s *Service) AddOnce(ctx context.Context, sc store.Scoped, op Op, in AddInp
 			if prev.EntryID == nil {
 				return nil
 			}
-			write := s.uncheckTx
-			switch state {
-			case AddChecked:
-				write = s.checkTx
-			case AddRemoved:
-				write = s.removeTx
-			}
-			// Someone else may have dealt with the entry since.
-			if out.Entry, err = write(ctx, q, sc, *prev.EntryID); errors.Is(err, ErrNotFound) {
-				return nil
+			out.Entry, err = s.reviseAdd(ctx, q, sc, op, in, state, *prev.EntryID)
+			if errors.Is(err, ErrNotFound) {
+				return nil // someone else dealt with the entry since
 			}
 			return err
 		case state == AddRemoved:
@@ -148,6 +144,68 @@ func (s *Service) AddOnce(ctx context.Context, sc store.Scoped, op Op, in AddInp
 		s.publish(sc, listChanged(out.ListID))
 	}
 	return out, nil
+}
+
+// reviseAdd brings the entry an earlier revision of an add made to state.
+func (s *Service) reviseAdd(ctx context.Context, q store.Querier, sc store.Scoped, op Op, in AddInput, state AddState, entry uuid.UUID) (Entry, error) {
+	// Adds that merge hold this lock too, so none comes in between.
+	if err := lockList(ctx, q, sc, in.ListID); err != nil {
+		return Entry{}, err
+	}
+	hh := sc.HouseholdID()
+	var alone int
+	if err := q.Get(ctx, &alone, `SELECT count(*) FROM applied_ops o
+		JOIN list_entries e ON e.household_id = o.household_id AND e.id = o.entry_id AND e.updated_at = o.entry_at
+		WHERE o.household_id = ? AND o.id = ?`, hh, op.ID); err != nil {
+		return Entry{}, err
+	}
+	if alone == 0 && state != AddOpen {
+		e, taken, err := s.takeBack(ctx, q, sc, entry, in)
+		switch {
+		case err != nil:
+			return Entry{}, err
+		case state == AddRemoved:
+			// What cannot be told from the others' share stays.
+			return e, s.noteOp(ctx, q, sc, op, in.ListID, nil)
+		case taken:
+			// Bought, but not what the others added: an entry of its own.
+			added, err := s.AddTx(ctx, q, sc, in)
+			if err != nil {
+				return Entry{}, err
+			}
+			return added.Entry, s.noteOp(ctx, q, sc, op, in.ListID, &added.Entry.ID)
+		}
+	}
+	write := s.uncheckTx
+	switch state {
+	case AddChecked:
+		write = s.checkTx
+	case AddRemoved:
+		write = s.removeTx
+	}
+	e, err := write(ctx, q, sc, entry)
+	if err != nil || alone == 0 {
+		return e, err
+	}
+	return e, s.noteOp(ctx, q, sc, op, in.ListID, &entry)
+}
+
+// takeBack takes an add's amount out of an open entry others changed since.
+// It reports false, and changes nothing, unless more than that is left.
+func (s *Service) takeBack(ctx context.Context, q store.Querier, sc store.Scoped, entry uuid.UUID, in AddInput) (Entry, bool, error) {
+	e, err := getEntry(ctx, q.Reader, sc, entry)
+	if err != nil {
+		return Entry{}, false, err
+	}
+	a, b := e.Amount, in.Amount
+	if e.Checked() || !a.Structured() || !b.Structured() || a.Unit != b.Unit || *a.Quantity-*b.Quantity < 1e-9 {
+		return e, false, nil
+	}
+	left := *a.Quantity - *b.Quantity
+	e.Amount = Amount{Quantity: &left, Unit: a.Unit, Text: FormatAmount(left, a.Unit, in.Lang)}
+	_, err = q.Exec(ctx, `UPDATE list_entries SET quantity = ?, amount_text = ?, updated_at = ? WHERE household_id = ? AND id = ?`,
+		left, e.Amount.Text, s.clock(), sc.HouseholdID(), entry)
+	return e, true, err
 }
 
 // CheckOnce is Check for a write that may be sent again. A repeat leaves

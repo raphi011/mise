@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -157,6 +158,10 @@ func (s *Server) offlinePage(w http.ResponseWriter, r *http.Request) {
 // offlineIndexView lists what a device keeps for the viewer.
 type offlineIndexView struct {
 	Viewer string `json:"viewer"`
+	// App changes with the release and its assets. It may change how pages
+	// look, but not what they say, so copies from another App are renewed
+	// a few at a time.
+	App string `json:"app"`
 	// Pages are the pages to keep; a page is loaded again when its version
 	// changed.
 	Pages []offlinePageRef `json:"pages"`
@@ -196,16 +201,16 @@ func (s *Server) offlineIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := identity(r)
-	// base changes with the app and with how this viewer sees any page.
+	// base changes with how this viewer sees any page.
 	base, err := json.Marshal([]any{
-		buildinfo.Version(), ui.Asset("css/app.css"), ui.Asset("js/app.js"), ui.Asset("js/offline.js"),
 		s.page(r, "", ui.NavNone), i18n.Locale(ctx).String(), id.Units, id.Timezone,
 	})
 	if err != nil {
 		s.serverError(w, r, err)
 		return
 	}
-	v := offlineIndexView{Viewer: viewerKey(id), Photos: []string{}, Recipes: []offlineRecipe{}}
+	app := digest(buildinfo.Version(), ui.Asset("css/app.css"), ui.Asset("js/app.js"), ui.Asset("js/offline.js"), ui.Asset("js/datastar.js"))
+	v := offlineIndexView{Viewer: viewerKey(id), App: app, Photos: []string{}, Recipes: []offlineRecipe{}}
 	add := func(url string, shows any) error {
 		b, err := json.Marshal(shows)
 		if err != nil {
@@ -258,8 +263,13 @@ func (s *Server) offlineIndex(w http.ResponseWriter, r *http.Request) {
 		}
 		v.Recipes = append(v.Recipes, rec)
 	}
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(v); err != nil {
-		s.log.WarnContext(ctx, "write offline index", "err", err)
+	body, err := json.Marshal(v)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
 	}
+	// Devices ask on every page they open; mostly nothing changed.
+	w.Header().Set("ETag", `"`+digest(string(body))+`"`)
+	w.Header().Set("Content-Type", "application/json")
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(body))
 }

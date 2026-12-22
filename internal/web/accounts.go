@@ -274,7 +274,7 @@ func (s *Server) acceptInvitePage(w http.ResponseWriter, r *http.Request) {
 	}
 	if id, ok := auth.FromContext(ctx); ok {
 		v.UserName = id.Name
-		p := ui.Page{Title: i18n.T(ctx, "accept.join.title", info.HouseholdName, id.Name)}
+		p := s.page(r, i18n.T(ctx, "accept.join.title", info.HouseholdName, id.Name), ui.NavNone)
 		s.render(w, r, http.StatusOK, ui.JoinInvite(p, v))
 		return
 	}

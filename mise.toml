@@ -19,6 +19,10 @@ run = "golangci-lint run ./..."
 description = "Run tests (Postgres via MISE_TEST_POSTGRES_URL or Docker, else skipped)"
 run = "go test ./..."
 
+[tasks.test-browser]
+description = "Run the offline tests in an installed Chrome (or MISE_TEST_BROWSER=/path/to/chrome)"
+run = "MISE_TEST_BROWSER=${MISE_TEST_BROWSER:-1} go test ./internal/web -run TestBrowser -count=1"
+
 [tasks.run]
 description = "Run the server against the local data dir"
 depends = ["gen"]

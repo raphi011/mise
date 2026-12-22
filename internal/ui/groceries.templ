@@ -103,7 +103,7 @@ templ GroceriesRegion(v GroceriesView) {
 					</div>
 					<ul class="chips" role="list">
 						for _, e := range v.Cart {
-							<li data-cart-entry={ e.ID } data-group={ e.GroupID } data-group-name={ e.Group }>
+							<li id={ "cart-" + e.ID } data-cart-entry={ e.ID } data-group={ e.GroupID } data-group-name={ e.Group }>
 								<form method="post" action={ templ.SafeURL("/groceries/entries/" + e.ID + "/uncheck") } data-on:submit={ postOp("/groceries/entries/" + e.ID + "/uncheck") }>
 									<button type="submit" class="chip chip--done" aria-label={ i18n.T(ctx, "groceries.putBack", e.Name) }>
 										@iconCheck(18)
@@ -138,8 +138,10 @@ templ GroceriesRegion(v GroceriesView) {
 	</div>
 }
 
+// The IDs keep a patch from making one entry's row another's, which would
+// take the focus along.
 templ entryRow(e EntryRow) {
-	<li class="entry" data-entry={ e.ID } data-name={ e.Name }>
+	<li id={ "entry-" + e.ID } class="entry" data-entry={ e.ID } data-name={ e.Name }>
 		<form class="entry__check" method="post" action={ templ.SafeURL("/groceries/entries/" + e.ID + "/check") } data-on:submit={ postOp("/groceries/entries/" + e.ID + "/check") }>
 			<button type="submit" class="entry__main" aria-label={ entryLabel(ctx, e) }>
 				<span class={ tileClass(e.Color, "") } aria-hidden="true">@tileInner(e.Icon, e.Name)</span>
