@@ -484,6 +484,24 @@ func TestBrowserOffline(t *testing.T) {
 		tb.want("copy while slow", `document.documentElement.dataset.savedWhy === "slow"`)
 	})
 
+	// The Content-Security-Policy must allow what a Datastar write answers
+	// with, and the page it leads to is not a stale copy.
+	run("redirect after a Datastar write", func(t *testing.T, e env) {
+		tb := e.tb
+		id := createRecipe(t, e.anna, soup("Gone soup"))
+		tb.open(e.anna.recipePath(id))
+		tb.do(fmt.Sprintf(`document.querySelector('a[href="/recipes/%s/delete"]').click()`, id))
+		tb.want("the dialog", `document.querySelector("#recipe-delete[open]")`)
+		e.st.through(func(w http.ResponseWriter, r *http.Request, mise http.Handler) {
+			if r.URL.Path == "/recipes" && r.Header.Get(backgroundHeader) == "" {
+				time.Sleep(4 * time.Second)
+			}
+			mise.ServeHTTP(w, r)
+		})
+		tb.do(`document.querySelector("#recipe-delete button[type=submit]").click()`)
+		tb.want("the library", `location.pathname === "/recipes" && location.search.startsWith("?deleted=") && !document.documentElement.dataset.savedWhy && !document.querySelector("[data-offline-page]")`)
+	})
+
 	// Finding 12.
 	run("sign out while sending", func(t *testing.T, e env) {
 		tb := e.tb

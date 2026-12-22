@@ -150,8 +150,8 @@ function unreachable(res, pathname) {
   return !ANONYMOUS.test(pathname) || (res.status >= 502 && res.status <= 504);
 }
 
-// wrote is set when a form is posted, which a page load follows. That page shows
-// what the write did, maybe once only, so a saved copy will not do while the
+// wrote is set when a form is posted, or a Datastar write that may answer with
+// a redirect, which a page load follows. That page shows what the write did, maybe once only, so a saved copy will not do while the
 // server is merely slow. It holds for one page load.
 let wrote = 0;
 const WROTE_FOR = 60 * 1000;
@@ -215,7 +215,8 @@ self.addEventListener("fetch", (event) => {
   const { request } = event;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  if (request.method === "POST" && request.mode === "navigate") wrote = Date.now();
+  // Grocery changes, which carry an operation, never redirect.
+  if (request.method === "POST" && !request.headers.has("mise-op")) wrote = Date.now();
   if (request.method !== "GET") return;
   if (request.mode === "navigate") event.respondWith(servePage(event));
   else if (url.pathname.startsWith("/static/")) event.respondWith(serveAsset(request));
