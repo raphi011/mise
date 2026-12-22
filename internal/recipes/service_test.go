@@ -785,6 +785,27 @@ func TestIngredientGroups(t *testing.T) {
 			t.Errorf("updated_at %v did not move from %v", u.UpdatedAt, r.UpdatedAt)
 		}
 
+		// A new row joins the group it is put in the middle of, not one it
+		// follows or precedes.
+		edit = ings("400 g beans", "1 tbsp oil", "1 tsp honey", "2 tbsp oil", "1 lime")
+		for i, from := range []int{0, 1, -1, 2, -1} {
+			if from >= 0 {
+				edit[i].ID, edit[i].Group = u.Ingredients[from].ID, []string{"", "Bowl", "Bowl"}[from]
+			} else {
+				edit[i].KeepGroup = true
+			}
+		}
+		in.Ingredients = edit
+		if err := e.s.Update(ctx, e.sc, r.ID, e.hh.Admin, in); err != nil {
+			t.Fatal(err)
+		}
+		if u, err = e.s.Get(ctx, e.sc, r.ID, e.hh.Admin); err != nil {
+			t.Fatal(err)
+		}
+		if got := groups(u); got != "|Bowl|Bowl|Bowl|" {
+			t.Errorf("groups after inserting %q", got)
+		}
+
 		in.Ingredients[0].Group = strings.Repeat("x", MaxGroupLen+1)
 		var fe FieldErrors
 		if err := e.s.Update(ctx, e.sc, r.ID, e.hh.Admin, in); !errors.As(err, &fe) || fe["ingredients.0.group"] == "" || len(fe) != 1 {

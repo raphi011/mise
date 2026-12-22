@@ -82,6 +82,6 @@ Ingredients and steps are either one line (amounts are read like the shopping li
 
 - An ingredient sent with its `id` and no `group` stays in its group, so clients that do not know about groups keep them.
 - `"group": ""` takes an ingredient out of its group.
-- An ingredient without an `id` and `group`, such as a plain line, has no group. Replacing all ingredients with lines therefore removes the groups.
+- An ingredient without an `id` and `group`, such as a plain line, joins a group only when it is put between two of its ingredients. Replacing all ingredients with lines therefore removes the groups.
 
 Amounts come back as one string ("400 g", "½ bunch"), formatted for the owner's language. Dates are `YYYY-MM-DD`; times are RFC 3339.

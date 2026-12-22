@@ -2068,6 +2068,8 @@ a.menu__item:hover { color: var(--ink); background: var(--surface-2); }
 .readonly-recipe .recipe-hero__media { height: 220px; margin: 0; border-radius: 22px; }
 .readonly-recipe .recipe-hero__desc { font-size: 17px; }
 .recipe-section--card .list { border: 0; border-radius: 0; background: none; box-shadow: none; }
+/* Ingredients without a group, after one that has a heading. */
+.recipe-section--card .list + .list { margin-top: 8px; padding-top: 8px; border-top: 3px double var(--line-strong); }
 @media (max-width: 520px) { .shared__tag { display: none; } }
 .recipe-section--card {
   padding: 18px 16px 8px;
@@ -2997,7 +2999,7 @@ button.menu__item:hover { background: var(--surface-2); }
 .cook-ings__list { padding: 0 14px 8px; max-height: 45dvh; overflow-y: auto; }
 .cook-ings__list .ingredient-group { margin: 12px 0 0; }
 .cook-ings__rows { margin: 0; padding: 0; list-style: none; }
-.cook-ings__rows + .cook-ings__rows { margin-top: 12px; }
+.cook-ings__rows + .cook-ings__rows { margin-top: 12px; padding-top: 4px; border-top: 3px double var(--line-strong); }
 .cook-ings__row { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; font-size: 15px; }
 .cook-ings__row + .cook-ings__row { border-top: 1px solid var(--line-soft); }
 .cook-ings__note { display: block; font-size: 13px; color: var(--muted); }

@@ -329,13 +329,13 @@ templ groupRowItem(row IngredientRow) {
 // its error.
 templ ingredientRowMoves(row IngredientRow) {
 	<span class="ing-row__moves">
-		<button type="submit" class="icon-btn" name="action" value={ "up:" + row.Key } data-row-move="up" aria-label={ i18n.T(ctx, "recipes.edit.moveUp", rowLabel(ctx, row)) }>
+		<button type="submit" class="icon-btn" name="action" value={ "up:" + row.Key } data-row-move="up" { rowActionLabel(ctx, "recipes.edit.moveUp", row)... }>
 			@iconArrow(true)
 		</button>
-		<button type="submit" class="icon-btn" name="action" value={ "down:" + row.Key } data-row-move="down" aria-label={ i18n.T(ctx, "recipes.edit.moveDown", rowLabel(ctx, row)) }>
+		<button type="submit" class="icon-btn" name="action" value={ "down:" + row.Key } data-row-move="down" { rowActionLabel(ctx, "recipes.edit.moveDown", row)... }>
 			@iconArrow(false)
 		</button>
-		<button type="submit" class="icon-btn" name="action" value={ "remove:" + row.Key } data-row-move="remove" aria-label={ i18n.T(ctx, removeRowLabel(row), rowLabel(ctx, row)) }>
+		<button type="submit" class="icon-btn" name="action" value={ "remove:" + row.Key } data-row-move="remove" { rowActionLabel(ctx, removeRowLabel(row), row)... }>
 			@iconClose()
 		</button>
 	</span>

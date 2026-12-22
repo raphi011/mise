@@ -90,6 +90,16 @@ function refreshRows(rows) {
   });
 }
 
+// labelRow names a row's buttons after what is typed in it.
+function labelRow(li) {
+  const name = li.querySelector("input[name=ing_name]").value.trim();
+  const amount = li.querySelector("input[name=ing_amount]").value.trim();
+  for (const btn of li.querySelectorAll("[data-row-move]")) {
+    const { label, labelUnnamed } = btn.dataset;
+    btn.setAttribute("aria-label", !name && labelUnnamed ? labelUnnamed : label.replace("%s", () => name || amount));
+  }
+}
+
 // addGroup appends an empty heading, for the ingredients added after it.
 function addGroup(rows) {
   const li = document.getElementById("group-template").content.firstElementChild.cloneNode(true);
@@ -224,6 +234,14 @@ function setupRows() {
   document.querySelector("[data-group-add]").addEventListener("click", (e) => {
     e.preventDefault();
     addGroup(rows);
+  });
+  rows.addEventListener("input", (e) => labelRow(e.target.closest("[data-row]")));
+  // Enter after a group's name goes on to its ingredients. Saving here would
+  // drop a group that has none yet.
+  rows.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.isComposing || e.target.name !== "ing_name" || !e.target.closest("[data-row-group]")) return;
+    e.preventDefault();
+    document.getElementById("ing-new").focus();
   });
   rows.addEventListener("click", (e) => {
     const btn = e.target.closest("[data-row-move]");

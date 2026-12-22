@@ -490,7 +490,10 @@ func TestBrowserOffline(t *testing.T) {
 		tb := e.tb
 		id := createRecipe(t, e.anna, soup("Gone soup"))
 		tb.open(e.anna.recipePath(id))
-		tb.do(fmt.Sprintf(`document.querySelector('a[href="/recipes/%s/delete"]').click()`, id))
+		tb.do(fmt.Sprintf(`document.querySelector('a[href="/recipes/%s/menu"]').click()`, id))
+		del := fmt.Sprintf(`document.querySelector('a[href="/recipes/%s/delete"]')`, id)
+		tb.want("the menu", del)
+		tb.do(del + ".click()")
 		tb.want("the dialog", `document.querySelector("#recipe-delete[open]")`)
 		e.st.through(func(w http.ResponseWriter, r *http.Request, mise http.Handler) {
 			if r.URL.Path == "/recipes" && r.Header.Get(backgroundHeader) == "" {
@@ -500,6 +503,17 @@ func TestBrowserOffline(t *testing.T) {
 		})
 		tb.do(`document.querySelector("#recipe-delete button[type=submit]").click()`)
 		tb.want("the library", `location.pathname === "/recipes" && location.search.startsWith("?deleted=") && !document.documentElement.dataset.savedWhy && !document.querySelector("[data-offline-page]")`)
+	})
+
+	// The editor's script, without anything offline about it.
+	run("group editor", func(t *testing.T, e env) {
+		tb := e.tb
+		tb.open("/recipes/new")
+		tb.do(`document.querySelector("[data-group-add]").click()`)
+		tb.do(`const i = document.activeElement; i.value = "Marinade"; i.dispatchEvent(new InputEvent("input", { bubbles: true }))`)
+		tb.want("the button names the group", `document.querySelector('#ing-rows [data-row-move="remove"]').getAttribute("aria-label").includes("“Marinade”")`)
+		tb.key("Enter", "\r")
+		tb.want("on to the ingredients", `document.activeElement.id === "ing-new" && location.pathname === "/recipes/new"`)
 	})
 
 	// Finding 12.

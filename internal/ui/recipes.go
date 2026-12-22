@@ -551,6 +551,20 @@ func rowLabel(ctx context.Context, r IngredientRow) string {
 	return r.Amount
 }
 
+// rowActionLabel labels a button of an editor row. app.js renames it as the
+// row's name is typed: data-label is the label with %s for the name, and
+// data-label-unnamed the one of a heading without a name.
+func rowActionLabel(ctx context.Context, action i18n.Key, r IngredientRow) templ.Attributes {
+	attrs := templ.Attributes{"aria-label": i18n.T(ctx, action, rowLabel(ctx, r))}
+	r.Name = "%s"
+	attrs["data-label"] = i18n.T(ctx, action, rowLabel(ctx, r))
+	if r.Heading {
+		r.Name = ""
+		attrs["data-label-unnamed"] = i18n.T(ctx, action, rowLabel(ctx, r))
+	}
+	return attrs
+}
+
 // removeRowLabel is the label of a row's remove button. Removing a heading
 // keeps the ingredients below it.
 func removeRowLabel(r IngredientRow) i18n.Key {
