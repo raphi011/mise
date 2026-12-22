@@ -721,6 +721,99 @@ func TestUpdateKeepsRowIDs(t *testing.T) {
 	})
 }
 
+// TestIngredientGroups checks that groups are saved with their ingredients,
+// follow a row that keeps its ID, and do not affect the shopping list.
+func TestIngredientGroups(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.DB) {
+		ctx := t.Context()
+		e := newEnv(t, db, "home")
+		groups := func(r Recipe) string {
+			var out []string
+			for _, ing := range r.Ingredients {
+				out = append(out, ing.Group)
+			}
+			return strings.Join(out, "|")
+		}
+		in := Input{Name: "Bean bowl", Servings: 2, Ingredients: ings("400 g beans", "1 tbsp oil", "2 tbsp oil")}
+		in.Ingredients[1].Group, in.Ingredients[2].Group = " Bowl ", "The   dressing"
+		r := e.create(t, in)
+		if got := groups(r); got != "|Bowl|The dressing" {
+			t.Fatalf("created groups %q", got)
+		}
+
+		// The same item in two groups is one entry on the list.
+		if _, err := e.s.PutAllOnList(ctx, e.sc, e.hh.Admin, r.ID, 2, language.English); err != nil {
+			t.Fatal(err)
+		}
+		st, err := e.s.ListStatus(ctx, e.sc, r.Ingredients)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if on, total := st.Count(r.Ingredients); on != total {
+			t.Errorf("%d of %d on the list", on, total)
+		}
+		var entries int
+		if err := e.sc.Read().Get(ctx, &entries, `SELECT count(*) FROM list_entries WHERE household_id = ? AND item_id = ?`, e.sc.HouseholdID(), r.Ingredients[1].ItemID); err != nil {
+			t.Fatal(err)
+		}
+		if entries != 1 {
+			t.Errorf("%d entries for oil, want 1", entries)
+		}
+
+		// KeepGroup keeps the group of a known row only; the timestamp the
+		// offline copies go by moves with a change of groups alone.
+		e.clk.t = e.clk.t.Add(time.Minute)
+		edit := ings("400 g beans", "1 tbsp oil", "2 tbsp oil", "1 lime")
+		for i := range r.Ingredients {
+			edit[i].ID = r.Ingredients[i].ID
+		}
+		edit[0].Group = "Base"
+		edit[1].Group, edit[1].KeepGroup = "ignored", true
+		edit[3].KeepGroup = true
+		in.Ingredients = edit
+		if err := e.s.Update(ctx, e.sc, r.ID, e.hh.Admin, in); err != nil {
+			t.Fatal(err)
+		}
+		u, err := e.s.Get(ctx, e.sc, r.ID, e.hh.Admin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := groups(u); got != "Base|Bowl||" {
+			t.Errorf("updated groups %q", got)
+		}
+		if !u.UpdatedAt.After(r.UpdatedAt) {
+			t.Errorf("updated_at %v did not move from %v", u.UpdatedAt, r.UpdatedAt)
+		}
+
+		// A new row joins the group it is put in the middle of, not one it
+		// follows or precedes.
+		edit = ings("400 g beans", "1 tbsp oil", "1 tsp honey", "2 tbsp oil", "1 lime")
+		for i, from := range []int{0, 1, -1, 2, -1} {
+			if from >= 0 {
+				edit[i].ID, edit[i].Group = u.Ingredients[from].ID, []string{"", "Bowl", "Bowl"}[from]
+			} else {
+				edit[i].KeepGroup = true
+			}
+		}
+		in.Ingredients = edit
+		if err := e.s.Update(ctx, e.sc, r.ID, e.hh.Admin, in); err != nil {
+			t.Fatal(err)
+		}
+		if u, err = e.s.Get(ctx, e.sc, r.ID, e.hh.Admin); err != nil {
+			t.Fatal(err)
+		}
+		if got := groups(u); got != "|Bowl|Bowl|Bowl|" {
+			t.Errorf("groups after inserting %q", got)
+		}
+
+		in.Ingredients[0].Group = strings.Repeat("x", MaxGroupLen+1)
+		var fe FieldErrors
+		if err := e.s.Update(ctx, e.sc, r.ID, e.hh.Admin, in); !errors.As(err, &fe) || fe["ingredients.0.group"] == "" || len(fe) != 1 {
+			t.Errorf("long group: %v", err)
+		}
+	})
+}
+
 // TestStepTimers checks that timers are saved with their steps and follow
 // a step whose text is unchanged.
 func TestStepTimers(t *testing.T) {

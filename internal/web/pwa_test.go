@@ -58,8 +58,8 @@ func TestInstallable(t *testing.T) {
 	if res.StatusCode != http.StatusOK || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/javascript") {
 		t.Errorf("service worker: %d %q", res.StatusCode, res.Header.Get("Content-Type"))
 	}
-	if strings.Contains(body, `"fetch"`) {
-		t.Error("service worker handles fetches; it should only make the app installable")
+	if !strings.Contains(body, `"fetch"`) {
+		t.Error("service worker handles no fetches; offline use needs it to")
 	}
 	if res.Header.Get("Cache-Control") != "no-cache" {
 		t.Errorf("service worker Cache-Control %q", res.Header.Get("Cache-Control"))

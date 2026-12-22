@@ -387,7 +387,7 @@ func (s *Server) routes(r *router) {
 	// target is content-hashed, so the redirect must not be cached forever.
 	r.read("/favicon.ico", http.RedirectHandler(ui.Asset("img/favicon.ico"), http.StatusFound))
 	r.read("/manifest.webmanifest", http.HandlerFunc(manifest))
-	r.read("/sw.js", http.HandlerFunc(serviceWorker))
+	r.read("/sw.js", http.HandlerFunc(s.serviceWorker))
 
 	// Signed out.
 	r.read("/setup", http.HandlerFunc(s.setupPage))
@@ -410,10 +410,10 @@ func (s *Server) routes(r *router) {
 
 	// App.
 	r.read("/{$}", s.user(http.RedirectHandler("/recipes", http.StatusFound).ServeHTTP))
-	r.read("/recipes", s.user(s.libraryPage))
+	r.read("/recipes", s.user(storable(s.libraryPage)))
 	r.read("/recipes/filters", s.user(s.filterPage))
 	r.read("/recipes/filters/count", s.user(s.filterCount))
-	r.read("/recipes/search", s.user(s.searchPage))
+	r.read("/recipes/search", s.user(storable(s.searchPage)))
 	r.read("/recipes/search/results", s.user(s.searchResults))
 	r.read("/recipes/new", s.user(s.newRecipePage))
 	r.read("/recipes/import", s.user(s.importFormPage))
@@ -430,11 +430,11 @@ func (s *Server) routes(r *router) {
 	r.read("/imports/{id}/photo", s.user(s.importPhotoProxy))
 	r.write(http.MethodPost, "/recipes", s.user(s.createRecipe))
 	r.read("/recipes/editor/ingredient", s.user(s.ingredientRow))
-	r.read("/recipes/{id}", s.user(s.recipePage))
+	r.read("/recipes/{id}", s.user(storable(s.recipePage)))
 	r.read("/recipes/{id}/edit", s.user(s.editRecipePage))
 	r.write(http.MethodPost, "/recipes/{id}/edit", s.user(s.updateRecipe))
 	r.read("/recipes/{id}/menu", s.user(s.recipeMenu))
-	r.read("/recipes/{id}/cook", s.user(s.cookPage))
+	r.read("/recipes/{id}/cook", s.user(storable(s.cookPage)))
 	r.write(http.MethodPost, "/recipes/{id}/favourite", s.user(s.setFavourite))
 	r.write(http.MethodPost, "/recipes/{id}/ingredients/{ing}/toggle", s.user(s.toggleIngredient))
 	r.write(http.MethodPost, "/recipes/{id}/ingredients/restore", s.user(s.restoreIngredients))
@@ -449,7 +449,7 @@ func (s *Server) routes(r *router) {
 	r.write(http.MethodPost, "/recipes/{id}/share", s.user(s.createShare))
 	r.write(http.MethodPost, "/recipes/{id}/share/revoke", s.user(s.revokeShare))
 	r.read("/images/{hash}/{size}", s.user(s.image))
-	r.read("/plan", s.user(s.planPage))
+	r.read("/plan", s.user(storable(s.planPage)))
 	r.read("/plan/month", s.user(s.planMonthPage))
 	r.read("/plan/day", s.user(s.planDayPage))
 	r.write(http.MethodPost, "/plan", s.user(s.addMeal))
@@ -469,8 +469,8 @@ func (s *Server) routes(r *router) {
 	r.write(http.MethodPost, "/plan/meals/{id}/remove", s.user(s.removeMeal))
 	r.write(http.MethodPost, "/plan/meals/{id}/restore", s.user(s.restoreMeal))
 	r.write(http.MethodPost, "/plan/meals/{id}/unplan", s.user(s.unplanMeal))
-	r.read("/groceries", s.user(s.groceriesHome))
-	r.read("/groceries/lists/{id}", s.user(s.listPage))
+	r.read("/groceries", s.user(storable(s.groceriesHome)))
+	r.read("/groceries/lists/{id}", s.user(storable(s.listPage)))
 	r.read("/groceries/lists/{id}/suggest", s.user(s.suggest))
 	r.write(http.MethodPost, "/groceries/lists/{id}/entries", s.user(s.addEntry))
 	r.read("/groceries/lists/{id}/clear", s.user(s.clearCartPage))
@@ -486,6 +486,8 @@ func (s *Server) routes(r *router) {
 	r.write(http.MethodPost, "/items/{id}/nutrition", s.user(s.saveNutrition))
 	r.write(http.MethodPost, "/items/{id}/nutrition/clear", s.user(s.clearNutrition))
 	r.read("/live", s.user(s.liveStream))
+	r.read(ui.OfflinePath, s.user(storable(s.offlinePage)))
+	r.read(ui.OfflinePath+"/index", s.user(s.offlineIndex))
 
 	// Settings.
 	r.read("/settings", s.user(s.settingsPage))
@@ -569,7 +571,9 @@ func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
 // and the signed-in user's theme and avatar.
 func (s *Server) page(r *http.Request, title string, nav ui.NavItem) ui.Page {
 	p := ui.Page{Title: title, Active: nav}
+	p.Offline = !s.cfg.NoOffline
 	if id, ok := auth.FromContext(r.Context()); ok {
+		p.Viewer = viewerKey(id)
 		p.User = &ui.Viewer{Name: id.Name, Color: id.AvatarColor, Admin: id.IsAdmin()}
 		p.Households = s.switcher(r, id)
 		if id.Theme != "system" {

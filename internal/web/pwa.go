@@ -19,10 +19,14 @@ func manifest(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(manifestJSON))
 }
 
-// serviceWorker serves the install-only service worker at the root, so its
-// scope covers every page.
-func serviceWorker(w http.ResponseWriter, r *http.Request) {
+// serviceWorker serves the service worker at the root, so its scope covers
+// every page.
+func (s *Server) serviceWorker(w http.ResponseWriter, r *http.Request) {
+	script := ui.ServiceWorker
+	if s.cfg.NoOffline {
+		script = ui.ServiceWorkerOff
+	}
 	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
-	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(ui.ServiceWorker))
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(script))
 }

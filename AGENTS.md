@@ -11,6 +11,7 @@ Self-hosted recipes, meal plan and shopping lists: one Go binary, server-rendere
 1. `go tool templ generate` after any `.templ` edit; commit the generated `*_templ.go` (CI fails on stale ones).
 2. `golangci-lint run ./...` reports 0 issues.
 3. `go test ./...` passes on **both** engines. A `--- SKIP: .../postgres` line means Postgres did not run: set `MISE_TEST_POSTGRES_URL`, or point testcontainers at Docker (`DOCKER_HOST`, plus `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE` for VM-based runtimes).
+   Changes to `sw.js`, `offline.js` or what they rely on also need `mise run test-browser`; plain `go test` skips those tests. They use an installed Chrome with a temporary profile.
 4. UI changes checked in a browser at phone width (375 px) and desktop.
 
 ## Conventions the code won't tell you

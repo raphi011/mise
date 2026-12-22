@@ -162,7 +162,7 @@ func (s *Server) recipeView(ctx context.Context, sc store.Scoped, id *auth.Ident
 	for i, ing := range rec.Ingredients {
 		v.Ingredients = append(v.Ingredients, ui.IngredientView{
 			ID: ing.ID.String(), Name: ing.ItemName, Amount: amounts[i], Note: ing.Note, Optional: ing.Optional, On: st.On[ing.ItemID],
-			Uncounted: est.Lines[i].Uncounted,
+			Group: ing.Group, Uncounted: est.Lines[i].Uncounted,
 		})
 	}
 	on, total := st.Count(rec.Ingredients)
@@ -305,11 +305,14 @@ func (s *Server) recipePage(w http.ResponseWriter, r *http.Request) {
 		s.notFound(w, r)
 		return
 	}
-	if event, ok := s.takeCookedFlash(w, r, recipeID); ok {
+	if isBackground(r) {
+		// The one-time toasts are for the page the member opens.
+	} else if event, ok := s.takeCookedFlash(w, r, recipeID); ok {
 		t := cookedToast(ctx, recipeID, event, r.URL.RequestURI())
 		v.Toast = &t
-	}
-	if s.takeImportedFlash(w, r, recipeID) {
+		notStorable(w)
+	} else if s.takeImportedFlash(w, r, recipeID) {
+		notStorable(w)
 		v.Toast = &ui.Toast{Key: strconv.FormatInt(time.Now().UnixNano(), 36), Message: i18n.T(ctx, "import.toast.noPhoto")}
 	}
 	p := s.page(r, v.Name, ui.NavRecipes)
@@ -666,14 +669,19 @@ func plannedLine(ctx context.Context, dates []store.Date) string {
 	return i18n.T(ctx, "recipes.delete.planned", joinNames(ctx, days))
 }
 
-// redirect sends the browser to target: Datastar by script, a form post by
+// navigate sends a Datastar page to target, a path on this server.
+func navigate(sse *datastar.ServerSentEventGenerator, target string) error {
+	return sse.PatchElementTempl(ui.Navigate(target), datastar.WithSelector("body"), datastar.WithModeAppend())
+}
+
+// redirect sends the browser to target: Datastar by a patch, a form post by
 // 303.
 func (s *Server) redirect(w http.ResponseWriter, r *http.Request, target string) {
 	if !isDatastar(r) {
 		seeOther(w, r, target)
 		return
 	}
-	s.sendPatches(w, r, func(sse *datastar.ServerSentEventGenerator) error { return sse.Redirect(target) })
+	s.sendPatches(w, r, func(sse *datastar.ServerSentEventGenerator) error { return navigate(sse, target) })
 }
 
 func (s *Server) deleteRecipe(w http.ResponseWriter, r *http.Request) {

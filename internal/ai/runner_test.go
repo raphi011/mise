@@ -223,7 +223,7 @@ func TestRunImports(t *testing.T) {
 			Permissions: ai.DefaultPermissions}); err != nil {
 			t.Fatal(err)
 		}
-		e.setModel(script(t, calls("create_recipe", recipe("Grandma's dal", ingredient{"250 g red lentils", ""}))))
+		e.setModel(script(t, calls("create_recipe", recipe("Grandma's dal", ingredient{"250 g red lentils", "", ""}))))
 		j = waitJob(t, e, start(ai.ImportInput{URL: srv.URL + "/blog"}))
 		if j.Status != ai.JobReady || j.Draft.Name != "Grandma's dal" || j.Draft.Ingredients[0].Match != ai.MatchExact ||
 			j.Draft.SourceURL != srv.URL+"/blog" {
@@ -233,7 +233,7 @@ func TestRunImports(t *testing.T) {
 			t.Errorf("steps %v", got)
 		}
 		// Pasted text.
-		e.setModel(script(t, calls("create_recipe", recipe("Linsen", ingredient{"250 g Linsen", ""}))))
+		e.setModel(script(t, calls("create_recipe", recipe("Linsen", ingredient{"250 g Linsen", "", ""}))))
 		j = waitJob(t, e, start(ai.ImportInput{Text: "Linsen\n250 g Linsen"}))
 		if j.Status != ai.JobReady || j.Draft.Name != "Linsen" || j.SourceText == "" {
 			t.Errorf("pasted text %+v", j)

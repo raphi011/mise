@@ -77,22 +77,30 @@ func (s *Server) groceriesView(ctx context.Context, sc store.Scoped, id *auth.Id
 	v.Open = gv.List.Open
 	v.InCart = len(gv.Cart)
 	for _, g := range gv.Groups {
-		group := ui.EntryGroup{Name: i18n.T(ctx, "groceries.uncategorised")}
-		if g.Category != nil {
-			group.Name, group.Color = g.Category.Name, g.Category.Color
-		}
+		group := entryGroup(ctx, g.Category)
 		for _, e := range g.Entries {
 			group.Entries = append(group.Entries, entryRow(ctx, e, id))
 		}
 		v.Groups = append(v.Groups, group)
 	}
 	for _, e := range gv.Cart {
-		v.Cart = append(v.Cart, entryRow(ctx, e, id))
+		row, group := entryRow(ctx, e, id), entryGroup(ctx, e.Category)
+		row.GroupID, row.Group = group.ID, group.Name
+		v.Cart = append(v.Cart, row)
 	}
 	for _, it := range gv.Usual {
 		v.Usual = append(v.Usual, ui.ItemChip{ID: it.ID.String(), Name: it.Name})
 	}
 	return v, nil
+}
+
+// entryGroup is the empty group of a category's entries; nil is
+// uncategorised.
+func entryGroup(ctx context.Context, c *groceries.Category) ui.EntryGroup {
+	if c == nil {
+		return ui.EntryGroup{ID: "none", Name: i18n.T(ctx, "groceries.uncategorised")}
+	}
+	return ui.EntryGroup{ID: c.ID.String(), Name: c.Name, Color: c.Color}
 }
 
 // entryRow shows an entry to the viewer id, with its amount in the viewer's
@@ -220,6 +228,7 @@ func (s *Server) sendPatches(w http.ResponseWriter, r *http.Request, patches ...
 // entryGone answers an action on an entry that no longer exists: Datastar
 // clients get a note (their live stream already shows the current list).
 func (s *Server) entryGone(w http.ResponseWriter, r *http.Request) {
+	opResult(w, opGone)
 	if !isDatastar(r) {
 		s.notFound(w, r)
 		return
@@ -231,6 +240,10 @@ func (s *Server) entryGone(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) addEntry(w http.ResponseWriter, r *http.Request) {
 	listID, sc, ok := s.groceriesTarget(w, r)
+	if !ok {
+		return
+	}
+	op, ok := s.op(w, r)
 	if !ok {
 		return
 	}
@@ -255,8 +268,9 @@ func (s *Server) addEntry(w http.ResponseWriter, r *http.Request) {
 		}
 		in.ItemID = &itemID
 	}
-	_, err := s.groceries.Add(ctx, sc, in)
+	out, err := s.groceries.AddOnce(ctx, sc, op.Op, in, op.State)
 	if f, ok := withErrors(ctx, ui.Form{Values: map[string]string{"text": text}}, err); ok {
+		opResult(w, opInvalid)
 		if isDatastar(r) {
 			s.sendPatches(w, r, patchTempl(ui.AddError(f.Error("text"))))
 			return
@@ -272,6 +286,7 @@ func (s *Server) addEntry(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
+	opResult(w, outcomeResult(out))
 	s.respond(w, r, sc, listID,
 		patchSignals(map[string]any{"add": "", "_opts": []string{}, "_sel": -1, "_for": ""}),
 		patchTempl(ui.Suggestions(ui.SuggestView{})),
@@ -372,8 +387,12 @@ func (s *Server) checkEntry(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	op, ok := s.op(w, r)
+	if !ok {
+		return
+	}
 	ctx := r.Context()
-	e, err := s.groceries.Check(ctx, sc, id)
+	out, err := s.groceries.CheckOnce(ctx, sc, op.Op, id)
 	if errors.Is(err, groceries.ErrNotFound) {
 		s.entryGone(w, r)
 		return
@@ -382,8 +401,14 @@ func (s *Server) checkEntry(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	s.respond(w, r, sc, e.ListID,
-		toast(i18n.T(ctx, "groceries.toast.checked", e.ItemName), "/groceries/entries/"+e.ID.String()+"/uncheck", nil))
+	opResult(w, outcomeResult(out))
+	if out.Repeat {
+		// What it did was shown then, and may have been undone since.
+		s.respond(w, r, sc, out.ListID)
+		return
+	}
+	s.respond(w, r, sc, out.ListID,
+		toast(i18n.T(ctx, "groceries.toast.checked", out.Entry.ItemName), "/groceries/entries/"+out.Entry.ID.String()+"/uncheck", nil))
 }
 
 func (s *Server) uncheckEntry(w http.ResponseWriter, r *http.Request) {
@@ -391,7 +416,11 @@ func (s *Server) uncheckEntry(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	e, err := s.groceries.Uncheck(r.Context(), sc, id)
+	op, ok := s.op(w, r)
+	if !ok {
+		return
+	}
+	out, err := s.groceries.UncheckOnce(r.Context(), sc, op.Op, id)
 	if errors.Is(err, groceries.ErrNotFound) {
 		s.entryGone(w, r)
 		return
@@ -400,7 +429,13 @@ func (s *Server) uncheckEntry(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	s.respond(w, r, sc, e.ListID, clearToast)
+	opResult(w, outcomeResult(out))
+	if out.Repeat {
+		// What it did was shown then, and may have been undone since.
+		s.respond(w, r, sc, out.ListID)
+		return
+	}
+	s.respond(w, r, sc, out.ListID, clearToast)
 }
 
 // ---- Remove ----
@@ -410,8 +445,12 @@ func (s *Server) removeEntry(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	op, ok := s.op(w, r)
+	if !ok {
+		return
+	}
 	ctx := r.Context()
-	e, err := s.groceries.Remove(ctx, sc, id)
+	out, err := s.groceries.RemoveOnce(ctx, sc, op.Op, id)
 	if errors.Is(err, groceries.ErrNotFound) {
 		s.entryGone(w, r)
 		return
@@ -420,8 +459,14 @@ func (s *Server) removeEntry(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	s.respond(w, r, sc, e.ListID, patchTempl(ui.EmptySheet()),
-		toast(i18n.T(ctx, "groceries.toast.removed", e.ItemName), "/groceries/entries/"+e.ID.String()+"/restore", nil))
+	opResult(w, outcomeResult(out))
+	if out.Repeat {
+		// What it did was shown then, and may have been undone since.
+		s.respond(w, r, sc, out.ListID)
+		return
+	}
+	s.respond(w, r, sc, out.ListID, patchTempl(ui.EmptySheet()),
+		toast(i18n.T(ctx, "groceries.toast.removed", out.Entry.ItemName), "/groceries/entries/"+out.Entry.ID.String()+"/restore", nil))
 }
 
 func (s *Server) restoreEntry(w http.ResponseWriter, r *http.Request) {

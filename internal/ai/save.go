@@ -203,7 +203,7 @@ func (s *Service) RecipeInput(ctx context.Context, sc store.Scoped, d Draft) (re
 		return recipes.Input{}, err
 	}
 	for _, ing := range d.Ingredients {
-		row := recipes.IngredientInput{Name: ing.ItemName, Amount: ing.Amount, Category: ing.Category}
+		row := recipes.IngredientInput{Name: ing.ItemName, Amount: ing.Amount, Group: ing.Group, Category: ing.Category}
 		if ing.ItemID != nil {
 			if _, ok := have[*ing.ItemID]; ok {
 				itemID := *ing.ItemID

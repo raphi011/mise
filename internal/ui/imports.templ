@@ -256,7 +256,18 @@ templ ImportReview(p Page, v ImportReviewView) {
 								<span role="columnheader">{ i18n.T(ctx, "import.review.yourItem") }</span>
 								<span role="columnheader">{ i18n.T(ctx, "import.review.status") }</span>
 							</div>
-							for _, row := range v.Rows {
+							for i, row := range v.Rows {
+								if startsImportGroup(v.Rows, i) {
+									<div class="import-table__group" role="row">
+										<span role="rowheader" aria-colspan="3">
+											if row.Group != "" {
+												{ row.Group }
+											} else {
+												{ i18n.T(ctx, "import.review.noGroup") }
+											}
+										</span>
+									</div>
+								}
 								@importRow(v.ID, row)
 							}
 						</div>

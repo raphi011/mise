@@ -49,13 +49,69 @@ function renderRecent() {
 
 // ---- Editor ----
 
+const isGroup = (row) => row.hasAttribute("data-row-group");
+
+// groupRows returns a group's heading and the ingredients below it.
+function groupRows(heading) {
+  const rows = [heading];
+  for (let li = heading.nextElementSibling; li && !isGroup(li); li = li.nextElementSibling) rows.push(li);
+  return rows;
+}
+
+// moveRow moves an ingredient by one row, past a heading into the next
+// group, or a heading with its ingredients past the group next to it. Above
+// a heading, ingredients without one join its group one by one. The server
+// does the same without JavaScript (moveRow in recipe_edit.go).
+function moveRow(li, up) {
+  const prev = li.previousElementSibling;
+  if (up) {
+    if (!prev) return;
+    let before = prev;
+    if (isGroup(li)) {
+      while (before && !isGroup(before)) before = before.previousElementSibling;
+    }
+    if (isGroup(li) && before) before.before(...groupRows(li));
+    else prev.before(li);
+    return;
+  }
+  const rows = isGroup(li) ? groupRows(li) : [li];
+  const next = rows.at(-1).nextElementSibling;
+  if (!next) return;
+  (isGroup(li) ? groupRows(next).at(-1) : next).after(...rows);
+}
+
 // refreshRows updates which move buttons are usable after rows change.
 function refreshRows(rows) {
   const items = [...rows.querySelectorAll(":scope > [data-row]")];
+  const lastGroup = items.findLast(isGroup);
   items.forEach((li, i) => {
     li.querySelector('[data-row-move="up"]').disabled = i === 0;
-    li.querySelector('[data-row-move="down"]').disabled = i === items.length - 1;
+    li.querySelector('[data-row-move="down"]').disabled = i === items.length - 1 || li === lastGroup;
   });
+}
+
+// labelRow names a row's buttons after what is typed in it.
+function labelRow(li) {
+  const name = li.querySelector("input[name=ing_name]").value.trim();
+  const amount = li.querySelector("input[name=ing_amount]").value.trim();
+  for (const btn of li.querySelectorAll("[data-row-move]")) {
+    const { label, labelUnnamed } = btn.dataset;
+    btn.setAttribute("aria-label", !name && labelUnnamed ? labelUnnamed : label.replace("%s", () => name || amount));
+  }
+}
+
+// addGroup appends an empty heading, for the ingredients added after it.
+function addGroup(rows) {
+  const li = document.getElementById("group-template").content.firstElementChild.cloneNode(true);
+  const input = li.querySelector("input[name=ing_name]");
+  const key = li.querySelector("input[name=ing_key]");
+  key.value += "n" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  input.id = "ing-name-" + key.value;
+  li.querySelector("label").htmlFor = input.id;
+  for (const btn of li.querySelectorAll("[data-row-move]")) btn.value = btn.dataset.rowMove + ":" + key.value;
+  rows.append(li);
+  refreshRows(rows);
+  input.focus();
 }
 
 // renumberSteps keeps step numbers, ids, labels and move buttons in order.
@@ -175,6 +231,18 @@ function setupRows() {
   refreshRows(rows);
   // Rows appended by the server (typed ingredient lines).
   new MutationObserver(() => refreshRows(rows)).observe(rows, { childList: true });
+  document.querySelector("[data-group-add]").addEventListener("click", (e) => {
+    e.preventDefault();
+    addGroup(rows);
+  });
+  rows.addEventListener("input", (e) => labelRow(e.target.closest("[data-row]")));
+  // Enter after a group's name goes on to its ingredients. Saving here would
+  // drop a group that has none yet.
+  rows.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.isComposing || e.target.name !== "ing_name" || !e.target.closest("[data-row-group]")) return;
+    e.preventDefault();
+    document.getElementById("ing-new").focus();
+  });
   rows.addEventListener("click", (e) => {
     const btn = e.target.closest("[data-row-move]");
     if (!btn) return;
@@ -182,10 +250,10 @@ function setupRows() {
     const li = btn.closest("[data-row]");
     switch (btn.dataset.rowMove) {
       case "up":
-        if (li.previousElementSibling) li.previousElementSibling.before(li);
+        moveRow(li, true);
         break;
       case "down":
-        if (li.nextElementSibling) li.nextElementSibling.after(li);
+        moveRow(li, false);
         break;
       case "remove": {
         const next = li.nextElementSibling || li.previousElementSibling;
@@ -276,6 +344,12 @@ function setupCook() {
 
   // Steps. The server renders the requested one visible.
   let current = Math.max(0, steps.findIndex((s) => !s.classList.contains("cook__step--off")));
+  if (document.documentElement.dataset.savedAt) {
+    // A saved copy is always at the first step; the address has the step.
+    const n = Number(new URL(location.href).searchParams.get("step"));
+    if (n >= 1 && n <= steps.length) current = n - 1;
+    steps.forEach((s, j) => s.classList.toggle("cook__step--off", j !== current));
+  }
   const goTo = (i) => {
     if (i < 0 || i >= steps.length) return;
     current = i;
@@ -473,10 +547,12 @@ function installHint(dialog) {
 }
 
 function registerServiceWorker() {
-  if (!("serviceWorker" in navigator)) return;
+  // With offline use turned off, installed service workers fetch their
+  // replacement by themselves, which removes them.
+  if (!("serviceWorker" in navigator) || !("offline" in document.documentElement.dataset)) return;
   navigator.serviceWorker.register("/sw.js").catch(() => {
     // Not installable here (e.g. plain HTTP on a LAN address); the app
-    // works the same.
+    // works the same while it has a connection.
   });
 }
 
@@ -628,7 +704,7 @@ function pickNames(ids) {
   }
 }
 
-window.mise = { installHint, plan, pickNames };
+window.mise = { ...window.mise, installHint, plan, pickNames };
 
 // ---- Delegated handlers ----
 

@@ -27,6 +27,7 @@ type Card struct {
 	Favourite    bool
 	CreatedBy    Person
 	CreatedAt    time.Time
+	UpdatedAt    time.Time
 	TimesCooked  int
 	LastCookedAt *time.Time
 }
@@ -88,6 +89,7 @@ type cardRow struct {
 	CreatedName  string
 	CreatedColor string
 	CreatedAt    store.Time
+	UpdatedAt    store.Time
 	TimesCooked  int
 	LastCookedAt *store.Time
 }
@@ -97,7 +99,7 @@ func (r cardRow) card() Card {
 		ID: r.ID, Slug: r.Slug, Name: r.Name, Photo: deref(r.Photo), TotalMin: totalMin(r.PrepMin, r.CookMin), Servings: r.Servings,
 		Favourite: r.Favourite,
 		CreatedBy: Person{ID: r.CreatedBy, Name: r.CreatedName, Color: r.CreatedColor},
-		CreatedAt: r.CreatedAt.Time, TimesCooked: r.TimesCooked, LastCookedAt: timePtr(r.LastCookedAt),
+		CreatedAt: r.CreatedAt.Time, UpdatedAt: r.UpdatedAt.Time, TimesCooked: r.TimesCooked, LastCookedAt: timePtr(r.LastCookedAt),
 	}
 }
 
@@ -106,7 +108,7 @@ func (r cardRow) card() Card {
 // append conditions on r.
 const cardSelect = `SELECT r.id, r.slug, r.name, r.name_key, r.photo, r.prep_min, r.cook_min, r.servings,
 		EXISTS (SELECT 1 FROM favourites f WHERE f.household_id = r.household_id AND f.recipe_id = r.id AND f.user_id = ?) AS favourite,
-		r.created_by, u.name AS created_name, u.avatar_color AS created_color, r.created_at,
+		r.created_by, u.name AS created_name, u.avatar_color AS created_color, r.created_at, r.updated_at,
 		(SELECT count(*) FROM cook_events ce WHERE ce.household_id = r.household_id AND ce.recipe_id = r.id) AS times_cooked,
 		(SELECT max(ce.cooked_at) FROM cook_events ce WHERE ce.household_id = r.household_id AND ce.recipe_id = r.id) AS last_cooked_at
 	FROM recipes r JOIN users u ON u.id = r.created_by

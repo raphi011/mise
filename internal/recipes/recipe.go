@@ -79,6 +79,9 @@ type Ingredient struct {
 	// Note is what follows the amount ("gemischt" in "600 g gemischt").
 	Note     string
 	Optional bool
+	// Group is the heading the ingredient is listed under, or empty.
+	// Consecutive ingredients with the same Group form one group.
+	Group string
 	// Icon is the icon key to show for the item, "" for none.
 	Icon string
 }
@@ -138,6 +141,13 @@ type IngredientInput struct {
 	Amount   groceries.Amount
 	Note     string
 	Optional bool
+	// Group is the heading the ingredient is listed under, or empty; see
+	// Ingredient.Group.
+	Group string
+	// KeepGroup makes Update ignore Group for a row that keeps its ID and
+	// leave the group as it is, for writers that do not know about groups.
+	// A new row joins the group it is put in the middle of.
+	KeepGroup bool
 	// Category names the category a new item is filed under when saving
 	// creates it (imports propose one); ignored for existing items and
 	// categories the household does not have.
@@ -166,6 +176,7 @@ const (
 	maxItemNameLen    = 80
 	maxAmountLen      = 40
 	maxNoteLen        = 80
+	MaxGroupLen       = 80
 	maxMinutes        = 24 * 60
 	maxTimerSeconds   = maxMinutes * 60
 	maxServings       = 100
@@ -249,6 +260,8 @@ func (in *Input) clean() error {
 		checkLen(errs, field, ing.Amount.Text, maxAmountLen)
 		ing.Note = strings.TrimSpace(ing.Note)
 		checkLen(errs, field, ing.Note, maxNoteLen)
+		ing.Group = strings.Join(strings.Fields(ing.Group), " ")
+		checkLen(errs, field+".group", ing.Group, MaxGroupLen)
 	}
 
 	steps := in.Steps[:0:0]
@@ -499,6 +512,45 @@ func deleteChildren(ctx context.Context, q store.Querier, sc store.Scoped, table
 	return nil
 }
 
+// keepGroups returns ings with the groups that KeepGroup stands for: a known
+// row's saved one, and for a new row the one its neighbours share, if any.
+func keepGroups(ctx context.Context, q store.Querier, sc store.Scoped, recipe uuid.UUID, ings []IngredientInput) ([]IngredientInput, error) {
+	if !slices.ContainsFunc(ings, func(i IngredientInput) bool { return i.KeepGroup }) {
+		return ings, nil
+	}
+	var rows []struct {
+		ID        uuid.UUID
+		GroupName string
+	}
+	if err := q.Select(ctx, &rows, `SELECT id, group_name FROM recipe_ingredients WHERE household_id = ? AND recipe_id = ?`,
+		sc.HouseholdID(), recipe); err != nil {
+		return nil, err
+	}
+	saved := map[uuid.UUID]string{}
+	for _, r := range rows {
+		saved[r.ID] = r.GroupName
+	}
+	ings = slices.Clone(ings)
+	last := -1 // the last row whose group is known
+	for i := range ings {
+		if ings[i].KeepGroup {
+			group, ok := saved[ings[i].ID]
+			ings[i].Group = group
+			if !ok {
+				continue
+			}
+			delete(saved, ings[i].ID) // a repeated ID is a new row
+		}
+		if last >= 0 && ings[last].Group == ings[i].Group {
+			for j := last + 1; j < i; j++ {
+				ings[j].Group = ings[i].Group
+			}
+		}
+		last = i
+	}
+	return ings, nil
+}
+
 func (s *Service) writeIngredients(ctx context.Context, q store.Querier, sc store.Scoped, id uuid.UUID, ings []IngredientInput, now store.Time, existing bool) (newItems bool, err error) {
 	hh := sc.HouseholdID()
 	stale := map[uuid.UUID]bool{}
@@ -509,6 +561,11 @@ func (s *Service) writeIngredients(ctx context.Context, q store.Querier, sc stor
 		}
 		for _, rowID := range ids {
 			stale[rowID] = true
+		}
+	}
+	if existing {
+		if ings, err = keepGroups(ctx, q, sc, id, ings); err != nil {
+			return false, err
 		}
 	}
 	for i, ing := range ings {
@@ -531,19 +588,19 @@ func (s *Service) writeIngredients(ctx context.Context, q store.Querier, sc stor
 		if stale[ing.ID] {
 			delete(stale, ing.ID)
 			if _, err := q.Exec(ctx, `UPDATE recipe_ingredients SET item_id = ?, quantity = ?, unit = ?, amount_text = ?,
-					note = ?, optional = ?, position = ?, updated_at = ?
+					note = ?, optional = ?, group_name = ?, position = ?, updated_at = ?
 				WHERE household_id = ? AND recipe_id = ? AND id = ?`,
 				itemID, ing.Amount.Quantity, nullable(ing.Amount.Unit), ing.Amount.Text,
-				ing.Note, ing.Optional, i, now, hh, id, ing.ID); err != nil {
+				ing.Note, ing.Optional, ing.Group, i, now, hh, id, ing.ID); err != nil {
 				return false, err
 			}
 			continue
 		}
 		if _, err := q.Exec(ctx, `INSERT INTO recipe_ingredients (id, household_id, recipe_id, item_id, quantity, unit,
-				amount_text, note, optional, position, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				amount_text, note, optional, group_name, position, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			store.NewID(), hh, id, itemID, ing.Amount.Quantity, nullable(ing.Amount.Unit),
-			ing.Amount.Text, ing.Note, ing.Optional, i, now, now); err != nil {
+			ing.Amount.Text, ing.Note, ing.Optional, ing.Group, i, now, now); err != nil {
 			return false, err
 		}
 	}
@@ -697,17 +754,18 @@ func loadMethod(ctx context.Context, q store.Reader, hh, id uuid.UUID, out *Reci
 		AmountText string
 		Note       string
 		Optional   bool
+		GroupName  string
 		Icon       *string
 		CatalogKey *string
 	}
-	if err := q.Select(ctx, &ings, `SELECT ri.id, ri.item_id, i.name AS item_name, i.icon, i.catalog_key, ri.quantity, ri.unit, ri.amount_text, ri.note, ri.optional
+	if err := q.Select(ctx, &ings, `SELECT ri.id, ri.item_id, i.name AS item_name, i.icon, i.catalog_key, ri.quantity, ri.unit, ri.amount_text, ri.note, ri.optional, ri.group_name
 		FROM recipe_ingredients ri JOIN items i ON i.household_id = ri.household_id AND i.id = ri.item_id
 		WHERE ri.household_id = ? AND ri.recipe_id = ? ORDER BY ri.position`, hh, id); err != nil {
 		return err
 	}
 	for _, ri := range ings {
 		out.Ingredients = append(out.Ingredients, Ingredient{
-			ID: ri.ID, ItemID: ri.ItemID, ItemName: ri.ItemName, Note: ri.Note, Optional: ri.Optional, Icon: groceries.ShowIcon(ri.Icon, ri.CatalogKey),
+			ID: ri.ID, ItemID: ri.ItemID, ItemName: ri.ItemName, Note: ri.Note, Optional: ri.Optional, Group: ri.GroupName, Icon: groceries.ShowIcon(ri.Icon, ri.CatalogKey),
 			Amount: groceries.Amount{Quantity: ri.Quantity, Unit: deref(ri.Unit), Text: ri.AmountText},
 		})
 	}

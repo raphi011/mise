@@ -345,7 +345,7 @@ func reviewView(ctx context.Context, job ai.Job) ui.ImportReviewView {
 	v.Meta = strings.Join(meta, " · ")
 	counts := map[ai.Match]int{}
 	for i, ing := range d.Ingredients {
-		row := ui.ImportRow{Index: i, Text: ing.Text, Item: ing.ItemName, Match: string(ing.Match), Category: ing.Category, Icon: ing.Icon}
+		row := ui.ImportRow{Index: i, Text: ing.Text, Group: ing.Group, Item: ing.ItemName, Match: string(ing.Match), Category: ing.Category, Icon: ing.Icon}
 		if ing.ItemID != nil {
 			row.ItemID = ing.ItemID.String()
 		}
@@ -610,13 +610,13 @@ func (s *Server) importLive(w http.ResponseWriter, r *http.Request, sc store.Sco
 		Refresh: func(ctx context.Context, sse *datastar.ServerSentEventGenerator) error {
 			job, err := s.ai.Job(ctx, sc, id.UserID, jobID)
 			if errors.Is(err, ai.ErrJobNotFound) {
-				return sse.Redirect("/recipes")
+				return navigate(sse, "/recipes")
 			}
 			if err != nil {
 				return err
 			}
 			if !job.Active() {
-				return sse.Redirect(ui.ImportHref(jobID.String()))
+				return navigate(sse, ui.ImportHref(jobID.String()))
 			}
 			return sse.PatchElementTempl(ui.ImportRunningRegion(runningView(ctx, job)))
 		},

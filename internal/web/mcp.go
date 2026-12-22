@@ -155,9 +155,10 @@ type mcpRecipeIDIn struct {
 }
 
 type mcpIngredientIn struct {
-	ID       string `json:"id,omitempty" jsonschema:"when updating, the id of an existing ingredient to keep it (its note and checks stay)"`
-	Text     string `json:"text" jsonschema:"amount and name in one line, e.g. '400 g spaghetti', '1 pinch salt' or '2 cloves garlic'"`
-	Optional bool   `json:"optional,omitempty" jsonschema:"leave it off the shopping list when the meal is planned"`
+	ID       string  `json:"id,omitempty" jsonschema:"when updating, the id of an existing ingredient to keep it (its note and checks stay)"`
+	Text     string  `json:"text" jsonschema:"amount and name in one line, e.g. '400 g spaghetti', '1 pinch salt' or '2 cloves garlic'"`
+	Group    *string `json:"group,omitempty" jsonschema:"the heading the ingredient is listed under, e.g. 'Sauce', for recipes made of parts; give each ingredient of a group the same one, next to each other. An empty string means no group. Left out, an ingredient sent with its id stays in its group"`
+	Optional bool    `json:"optional,omitempty" jsonschema:"leave it off the shopping list when the meal is planned"`
 }
 
 type mcpStepIn struct {
@@ -185,7 +186,7 @@ func (in mcpRecipeIn) recipeIn() (recipeIn, error) {
 		SourceURL: in.SourceURL, Notes: in.Notes, Tags: in.Tags,
 	}
 	for i, ing := range in.Ingredients {
-		row := ingredientIn{Optional: ing.Optional, line: ing.Text}
+		row := ingredientIn{Optional: ing.Optional, Group: ing.Group, line: ing.Text}
 		if ing.ID != "" {
 			id, err := mcpID(fmt.Sprintf("ingredients[%d].id", i), ing.ID)
 			if err != nil {
@@ -309,7 +310,7 @@ func (s *Server) mcpServer(id *auth.Identity, lang language.Tag, schemas *mcp.Sc
 			return s.doListRecipes(ctx, in.Query, in.Sort, min(max(in.Limit, 0), 200))
 		})
 	addTool(s, srv, id, lang, &mcp.Tool{Name: "get_recipe", Title: "Get recipe",
-		Description: "One recipe with its ingredients, steps, tags and linked recipes.", Annotations: readOnly},
+		Description: "One recipe with its ingredients (in groups, if it has any), steps, tags and linked recipes.", Annotations: readOnly},
 		func(ctx context.Context, in mcpRecipeIDIn) (recipeJSON, error) {
 			recipeID, err := mcpID("id", in.ID)
 			if err != nil {
@@ -351,7 +352,7 @@ func (s *Server) mcpServer(id *auth.Identity, lang language.Tag, schemas *mcp.Sc
 		})
 	addTool(s, srv, id, lang, &mcp.Tool{Name: "update_recipe", Title: "Update recipe",
 		Description: "Replace a recipe. Send the whole recipe: tags, ingredients, steps and links left out are removed. " +
-			"Send ingredient ids from get_recipe to keep existing ingredients. The photo stays; set_recipe_photo changes it.",
+			"Send ingredient ids from get_recipe to keep existing ingredients and their groups. The photo stays; set_recipe_photo changes it.",
 		Annotations: idempotent},
 		func(ctx context.Context, in mcpUpdateRecipeIn) (recipeJSON, error) {
 			recipeID, err := mcpID("id", in.ID)

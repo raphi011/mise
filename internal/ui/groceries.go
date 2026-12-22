@@ -87,6 +87,8 @@ func (l ListTab) Href() string { return "/groceries/lists/" + l.ID }
 
 // EntryGroup is one category's entries.
 type EntryGroup struct {
+	// ID tells the groups apart: the category's, or "none".
+	ID string
 	// Name is the category name, or the translated "Uncategorised".
 	Name    string
 	Color   string
@@ -104,6 +106,9 @@ type EntryRow struct {
 	Note   string
 	// Recipe names the recipe the entry was added from, if any.
 	Recipe string
+	// GroupID and Group are the EntryGroup an entry in the cart goes back to.
+	GroupID string
+	Group   string
 	// By is set when someone other than the viewer added the entry.
 	By *Viewer
 }
@@ -192,6 +197,13 @@ func tileClass(color, size string) string {
 // the same form works without JavaScript.
 func postForm(url string) string {
 	return "@post('" + url + "', {contentType: 'form'})"
+}
+
+// postOp is postForm for the writes offline.js queues. It takes them over
+// where it can keep a queue; elsewhere Datastar sends them, with an ID, as
+// it sends again when the answer to a write gets lost.
+func postOp(url string) string {
+	return "@post('" + url + "', {contentType: 'form', headers: window.mise?.opHeaders?.() ?? {}})"
 }
 
 // getAction returns the Datastar action that loads url into the page.

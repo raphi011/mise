@@ -39,7 +39,16 @@ func (n ingredientName) primary(item string) bool {
 	return false
 }
 
-var parenthetical = regexp.MustCompile(`\s*\([^)]*\)`)
+var parenthetical = regexp.MustCompile(`\s*\([^()]*\)`)
+
+// dropParentheses removes parentheses with what is in them, nested ones
+// ("wine ((or sherry))") from the inside out, and unmatched marks.
+func dropParentheses(s string) string {
+	for parenthetical.MatchString(s) {
+		s = parenthetical.ReplaceAllString(s, "")
+	}
+	return strings.NewReplacer("(", " ", ")", " ").Replace(s)
+}
 
 // noteWords start the note that follows a name: "oil plus extra for
 // frying", "salt to taste", "Öl zum Braten". Only words after the first
@@ -58,7 +67,7 @@ var orWords = map[string]bool{"or": true, "oder": true, "/": true}
 // parseIngredientName reads the name part of an ingredient line, what
 // follows its amount.
 func parseIngredientName(s string) ingredientName {
-	s = parenthetical.ReplaceAllString(s, "")
+	s = dropParentheses(s)
 	if i := strings.IndexAny(s, ",;"); i >= 0 {
 		s = s[:i]
 	}

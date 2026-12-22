@@ -329,6 +329,8 @@ templ JoinInvite(p Page, v InviteView) {
 			<button class="btn btn--primary btn--block" type="submit">{ i18n.T(ctx, "accept.join.submit") }</button>
 			<a class="btn btn--secondary btn--block" href="/recipes">{ i18n.T(ctx, "accept.join.cancel") }</a>
 		</form>
+		// Joining opens the other household.
+		@offlineLeave()
 	}
 }
 

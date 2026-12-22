@@ -48,7 +48,9 @@ type Draft struct {
 // DraftIngredient is one ingredient with its proposed item.
 type DraftIngredient struct {
 	// Text is the line as the source wrote it.
-	Text   string           `json:"text"`
+	Text string `json:"text"`
+	// Group is the heading the ingredient is listed under, if any.
+	Group  string           `json:"group,omitempty"`
 	Amount groceries.Amount `json:"amount"`
 	// ItemID is the matched item for MatchExact and MatchCheck.
 	ItemID *uuid.UUID `json:"item_id,omitempty"`
@@ -112,11 +114,12 @@ func (s *Service) draftFromRecipe(ctx context.Context, sc store.Scoped, r Recipe
 		if len(d.Ingredients) == maxDraftIngredients {
 			break
 		}
-		ing, err := s.matchIngredient(ctx, sc, line, lang)
+		ing, err := s.matchIngredient(ctx, sc, line.Text, lang)
 		if err != nil {
 			return Draft{}, err
 		}
 		if ing.ItemName != "" {
+			ing.Group = groupName(line.Group)
 			d.Ingredients = append(d.Ingredients, ing)
 		}
 	}

@@ -28,6 +28,9 @@ func TestParseIngredientName(t *testing.T) {
 		{"plus", "plus", "plus", []string{"plus"}},
 		{"or", "", "", nil},
 		{"(to serve)", "", "", nil},
+		{"Shaoxing wine ((or dry sherry))", "Shaoxing wine", "Shaoxing wine", []string{"Shaoxing wine"}},
+		{"chicken thighs (, cut into 1” (2.5 cm) pieces)", "chicken thighs", "chicken thighs", []string{"chicken thighs"}},
+		{"soy sauce)", "soy sauce", "soy sauce", []string{"soy sauce"}},
 	} {
 		n := ai.ParseIngredientName(c.in)
 		if n.Phrase != c.phrase || n.New != c.new || !slices.Equal(n.Options, c.options) {

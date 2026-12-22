@@ -44,6 +44,9 @@ type Config struct {
 	SecretKey string
 	// OIDC configures single sign-on; without an issuer there is none.
 	OIDC OIDC
+	// NoOffline turns offline use off: devices drop the copies they keep
+	// and their service worker.
+	NoOffline bool
 }
 
 // OIDC is the OpenID Connect provider users may sign in with, besides
@@ -126,6 +129,7 @@ func load(args []string, getenv func(string) string, out io.Writer) (Config, err
 	oidcSecret := str("oidc-client-secret", "MISE_OIDC_CLIENT_SECRET", "", "OpenID Connect client secret")
 	oidcSecretFile := str("oidc-client-secret-file", "MISE_OIDC_CLIENT_SECRET_FILE", "", "file holding the OpenID Connect client secret")
 	oidcName := str("oidc-name", "MISE_OIDC_NAME", "SSO", "provider name on the sign-in button")
+	offline := str("offline", "MISE_OFFLINE", "true", "keep pages on devices for offline use; false makes devices delete them")
 	if err := fs.Parse(args); err != nil {
 		return Config{}, err
 	}
@@ -187,6 +191,11 @@ func load(args []string, getenv func(string) string, out io.Writer) (Config, err
 	}
 	if err := cfg.LogLevel.UnmarshalText([]byte(*logLevel)); err != nil {
 		errs = append(errs, fmt.Errorf("log level: %w", err))
+	}
+	if on, err := strconv.ParseBool(*offline); err != nil {
+		errs = append(errs, fmt.Errorf("offline %q: must be true or false", *offline))
+	} else {
+		cfg.NoOffline = !on
 	}
 	if *smtpHost != "" {
 		smtp, err := parseSMTP(*smtpHost, *smtpPort, *smtpTLS, *smtpSkipVerify, *smtpUser, *smtpPass, *smtpFrom)

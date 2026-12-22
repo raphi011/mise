@@ -1,7 +1,7 @@
 # Operating mise
 
 Running mise behind a reverse proxy, backing it up and restoring it,
-sending email, and single sign-on. The variables are listed in the [README](../README.md#configuration);
+sending email, offline use and single sign-on. The variables are listed in the [README](../README.md#configuration);
 every one has a matching flag.
 
 ## Reverse proxy
@@ -268,6 +268,44 @@ docker run --rm -v mise-data:/data alpine rm -rf /data/.old
 
 4. Start the server.
 
+## Offline use
+
+Signed-in browsers keep copies of the viewer's grocery lists, recipes, cook
+mode pages and library, so mise opens without a connection. Items can be
+checked off, put back, removed and added offline; the changes wait on the
+device and are sent in order when mise is reachable again. Everything else
+needs a connection and is greyed out without one. The plan is kept as last
+visited.
+
+- **HTTPS is required** for the copies (browsers allow service workers only
+  there and on `localhost`). Over plain HTTP the change queue still works
+  while a page stays open, but pages do not open offline.
+- **What is on the device:** pages and small recipe photos in Cache Storage,
+  waiting changes in IndexedDB, both unencrypted and per member and
+  household. They are deleted on sign-out, when changing household, and when
+  the browser next reaches mise with an ended session. A lost device keeps
+  its copies until then, even after its session is revoked: rely on the
+  device's own lock.
+- **Ended sessions lose waiting changes.** Signing out asks first; a session
+  that ended elsewhere cannot.
+- **Browsers may delete the data.** iOS does so for sites not used for a
+  while; installing mise to the home screen makes that less likely. iOS also
+  sends waiting changes only while mise is open.
+- **Proxies** must pass the `Mise-*` request and response headers and must
+  not cache pages. An error answer without `Mise-Viewer` counts as offline,
+  so visitors get their saved copy while mise restarts; 401 and 403 are let
+  through for proxies that ask to sign in.
+- **After an update** devices renew their copies of recipes 40 at a time while
+  mise is in use; until then the old ones keep working.
+
+To turn it off, set `MISE_OFFLINE=false` and restart. The service worker is
+then replaced by one that deletes the copies and removes itself the next
+time a browser opens mise. Changes still waiting on a device stay there and
+are sent as before.
+
+mise remembers the IDs of sent changes for 90 days, so one that is sent
+twice counts once.
+
 ## Email
 
 With an SMTP server configured, creating an invite for an email address
@@ -307,7 +345,9 @@ no email is sent.
 ## AI import
 
 Recipe links import without a model when the page carries schema.org
-recipe data, which most large recipe sites do. For other pages and pasted
+recipe data, which most large recipe sites do. Ingredient groups
+("Sauce") come along from WP Recipe Maker cards and other mise servers;
+other pages import as one list. For other pages and pasted
 text an admin connects a model under Settings › AI import: the Anthropic
 API, an OpenAI-compatible API, or a local Ollama server.
 

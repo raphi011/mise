@@ -77,6 +77,8 @@ type Swept struct {
 	// approved within auth.UnusedClientTTL, or not within auth.RefreshTTL.
 	Grants  int64
 	Clients int64
+	// Ops are records of device writes older than groceries.OpRetention.
+	Ops int64
 }
 
 // Sweep deletes soft-deleted rows older than groceries.UndoWindow.
@@ -154,7 +156,14 @@ func (s *Sweeper) Sweep(ctx context.Context) (Swept, error) {
 		if err != nil {
 			return err
 		}
-		out.Clients, err = res.RowsAffected()
+		if out.Clients, err = res.RowsAffected(); err != nil {
+			return err
+		}
+		res, err = q.Exec(ctx, `DELETE FROM applied_ops WHERE created_at < ?`, store.T(s.now().Add(-groceries.OpRetention)))
+		if err != nil {
+			return err
+		}
+		out.Ops, err = res.RowsAffected()
 		return err
 	})
 	if err != nil || s.images == nil {
@@ -212,7 +221,7 @@ func (s *Sweeper) Run(ctx context.Context) {
 			s.log.InfoContext(ctx, "swept soft-deleted rows",
 				slog.Int64("entries", swept.Entries), slog.Int64("lists", swept.Lists), slog.Int64("meals", swept.Meals),
 				slog.Int64("recipes", swept.Recipes), slog.Int64("images", swept.Images), slog.Int64("imports", swept.Imports),
-				slog.Int64("oauth_grants", swept.Grants), slog.Int64("oauth_clients", swept.Clients))
+				slog.Int64("oauth_grants", swept.Grants), slog.Int64("oauth_clients", swept.Clients), slog.Int64("ops", swept.Ops))
 		}
 		select {
 		case <-ctx.Done():
