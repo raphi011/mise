@@ -426,7 +426,7 @@ func (s *Server) previewRecipe(ctx context.Context, d ai.Draft, link string, sys
 		rec.Servings = ai.DefaultServings
 	}
 	for _, ing := range d.Ingredients {
-		rec.Ingredients = append(rec.Ingredients, recipes.Ingredient{ItemName: ing.ItemName, Amount: ing.Amount, Icon: ing.Icon})
+		rec.Ingredients = append(rec.Ingredients, recipes.Ingredient{ItemName: ing.ItemName, Amount: ing.Amount, Group: ing.Group, Icon: ing.Icon})
 	}
 	for _, st := range d.Steps {
 		step := recipes.Step{Text: st.Text}
@@ -449,7 +449,7 @@ func (s *Server) previewRecipe(ctx context.Context, d ai.Draft, link string, sys
 	v.SourceURL, v.SourceHost = sourceLink(link)
 	amounts := scaledAmounts(ctx, rec, float64(rec.Servings), sys)
 	for i, ing := range rec.Ingredients {
-		v.Ingredients = append(v.Ingredients, ui.IngredientView{Name: ing.ItemName, Amount: amounts[i]})
+		v.Ingredients = append(v.Ingredients, ui.IngredientView{Name: ing.ItemName, Amount: amounts[i], Group: ing.Group})
 	}
 	v.Steps = stepParts(rec, amounts, sys, firstInMethod)
 	return v

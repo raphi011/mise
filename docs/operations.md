@@ -345,7 +345,9 @@ no email is sent.
 ## AI import
 
 Recipe links import without a model when the page carries schema.org
-recipe data, which most large recipe sites do. For other pages and pasted
+recipe data, which most large recipe sites do. Ingredient groups
+("Sauce") come along from WP Recipe Maker cards and other mise servers;
+other pages import as one list. For other pages and pasted
 text an admin connects a model under Settings › AI import: the Anthropic
 API, an OpenAI-compatible API, or a local Ollama server.
 

@@ -74,12 +74,12 @@ func toolNames(req ai.Request) []string {
 	return out
 }
 
-type ingredient struct{ Text, Item string }
+type ingredient struct{ Text, Item, Group string }
 
 func recipe(name string, ings ...ingredient) map[string]any {
 	in := []map[string]any{}
 	for _, i := range ings {
-		in = append(in, map[string]any{"text": i.Text, "item": i.Item})
+		in = append(in, map[string]any{"text": i.Text, "item": i.Item, "group": i.Group})
 	}
 	return map[string]any{
 		"name": name, "description": "", "prep_min": 10, "cook_min": 25, "servings": 2, "source_url": "",
@@ -119,12 +119,12 @@ func TestLoopAllTools(t *testing.T) {
 					t.Errorf("same host: %+v", res[1])
 				}
 				return calls("create_recipe", recipe("Sticky tofu",
-					ingredient{"400 g firm tofu", tofuID},
-					ingredient{"3 tbsp tamari or soy sauce", soyID},
-					ingredient{"2 tbsp maple syrup", "new:1"},
-					ingredient{"1 onion", ""},
-					ingredient{"1 tsp garam masala", other.items["Garam masala"].String()},
-					ingredient{"1 kumquat", "new:7"},
+					ingredient{"400 g firm tofu", tofuID, ""},
+					ingredient{"3 tbsp tamari or soy sauce", soyID, "Glaze:"},
+					ingredient{"2 tbsp maple syrup", "new:1", "Glaze:"},
+					ingredient{"1 onion", "", ""},
+					ingredient{"1 tsp garam masala", other.items["Garam masala"].String(), ""},
+					ingredient{"1 kumquat", "new:7", ""},
 				))(req)
 			},
 		)
@@ -174,6 +174,9 @@ func TestLoopAllTools(t *testing.T) {
 				t.Errorf("ingredient %d item %v", i, ing.ItemID)
 			}
 		}
+		if d.Ingredients[0].Group != "" || d.Ingredients[1].Group != "Glaze" || d.Ingredients[2].Group != "Glaze" || d.Ingredients[3].Group != "" {
+			t.Errorf("groups %+v", d.Ingredients)
+		}
 		if d.Ingredients[2].Category != "Pantry" || d.Ingredients[0].Amount.Quantity == nil || *d.Ingredients[0].Amount.Quantity != 400 {
 			t.Errorf("maple syrup %+v, tofu amount %+v", d.Ingredients[2], d.Ingredients[0].Amount)
 		}
@@ -204,8 +207,8 @@ func TestLoopPermissionsOff(t *testing.T) {
 						t.Errorf("disabled tool ran: %+v", r)
 					}
 				}
-				return calls("create_recipe", recipe("Tofu", ingredient{"400 g firm tofu", e.items["Soy sauce"].String()},
-					ingredient{"1 kumquat", "new:1"}))(req)
+				return calls("create_recipe", recipe("Tofu", ingredient{"400 g firm tofu", e.items["Soy sauce"].String(), ""},
+					ingredient{"1 kumquat", "new:1", ""}))(req)
 			},
 		)
 		d, _, err := e.s.RunLoop(t.Context(), e.sc, m, ai.LoopInput{SourceURL: base + "/tofu", Text: "x", Lang: language.English})
@@ -276,7 +279,7 @@ func TestLoopEndings(t *testing.T) {
 				if r := lastResults(req)[0]; !r.IsError || !strings.Contains(r.Content, "name") {
 					t.Errorf("invalid draft result %+v", r)
 				}
-				return calls("create_recipe", recipe("Tofu", ingredient{"tofu", ""}))(req)
+				return calls("create_recipe", recipe("Tofu", ingredient{"tofu", "", ""}))(req)
 			})
 		if err := run(m); err != nil {
 			t.Errorf("fixed draft: %v", err)

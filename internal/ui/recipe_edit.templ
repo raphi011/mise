@@ -89,7 +89,11 @@ templ RecipeEdit(p Page, v RecipeEditView) {
 					@fieldError("recipe-ingredients-error", v.Form.Error("ingredients"))
 					<ol id="ing-rows" class="list ing-rows" data-rows>
 						for _, row := range v.Rows {
-							@IngredientRowItem(row)
+							if row.Heading {
+								@groupRowItem(row)
+							} else {
+								@IngredientRowItem(row)
+							}
 						}
 					</ol>
 					<div class="add-line">
@@ -111,7 +115,16 @@ templ RecipeEdit(p Page, v RecipeEditView) {
 						/>
 						<button type="submit" name="action" value="add-ingredient" class="add-form__submit" data-on:click__prevent={ addRowAction }>{ i18n.T(ctx, "groceries.add") }</button>
 					</div>
-					<p class="muted">{ i18n.T(ctx, "recipes.edit.ingredientsHint") }</p>
+					<div>
+						<button type="submit" name="action" value="add-group" class="btn btn--secondary btn--small" data-group-add>
+							@iconPlus(16)
+							{ i18n.T(ctx, "recipes.edit.addGroup") }
+						</button>
+					</div>
+					<template id="group-template">
+						@groupRowItem(IngredientRow{Key: GroupKeyPrefix, Heading: true})
+					</template>
+					<p class="muted">{ i18n.T(ctx, "recipes.edit.ingredientsHint") } { i18n.T(ctx, "recipes.edit.groupsHint") }</p>
 				</section>
 				<section class="editor__method editor-section" id="method" aria-labelledby="edit-method-title">
 					<h2 class="recipe-section__title" id="edit-method-title">{ i18n.T(ctx, "recipes.method") }</h2>
@@ -281,21 +294,54 @@ templ IngredientRowItem(row IngredientRow) {
 			<input type="checkbox" name="ing_opt" value={ row.Key } checked?={ row.Optional }/>
 			<span>{ i18n.T(ctx, "recipes.optional") }</span>
 		</label>
-		<span class="ing-row__moves">
-			<button type="submit" class="icon-btn" name="action" value={ "up:" + row.Key } data-row-move="up" aria-label={ i18n.T(ctx, "recipes.edit.moveUp", rowLabel(row)) }>
-				@iconArrow(true)
-			</button>
-			<button type="submit" class="icon-btn" name="action" value={ "down:" + row.Key } data-row-move="down" aria-label={ i18n.T(ctx, "recipes.edit.moveDown", rowLabel(row)) }>
-				@iconArrow(false)
-			</button>
-			<button type="submit" class="icon-btn" name="action" value={ "remove:" + row.Key } data-row-move="remove" aria-label={ i18n.T(ctx, "recipes.edit.remove", rowLabel(row)) }>
-				@iconClose()
-			</button>
-		</span>
-		if row.Error != "" {
-			<span class="field__error ing-row__error" id={ "ing-error-" + row.Key }>{ row.Error }</span>
-		}
+		@ingredientRowMoves(row)
 	</li>
+}
+
+// groupRowItem is the heading of an ingredient group in the editor. It
+// posts in the ingredient rows' fields, told apart by its key; the
+// ingredients up to the next heading belong to it.
+templ groupRowItem(row IngredientRow) {
+	<li class="ing-row ing-row--group" data-row data-row-group>
+		<input type="hidden" name="ing_key" value={ row.Key }/>
+		<input type="hidden" name="ing_amount" value=""/>
+		<div class="ing-row__fields">
+			<label class="visually-hidden" for={ "ing-name-" + row.Key }>{ i18n.T(ctx, "recipes.edit.group") }</label>
+			<input
+				class="input ing-row__name"
+				id={ "ing-name-" + row.Key }
+				name="ing_name"
+				type="text"
+				autocomplete="off"
+				value={ row.Name }
+				placeholder={ i18n.T(ctx, "recipes.edit.groupPlaceholder") }
+				if row.Error != "" {
+					aria-invalid="true"
+					aria-describedby={ "ing-error-" + row.Key }
+				}
+			/>
+		</div>
+		@ingredientRowMoves(row)
+	</li>
+}
+
+// ingredientRowMoves are the move and remove buttons of an editor row, and
+// its error.
+templ ingredientRowMoves(row IngredientRow) {
+	<span class="ing-row__moves">
+		<button type="submit" class="icon-btn" name="action" value={ "up:" + row.Key } data-row-move="up" aria-label={ i18n.T(ctx, "recipes.edit.moveUp", rowLabel(ctx, row)) }>
+			@iconArrow(true)
+		</button>
+		<button type="submit" class="icon-btn" name="action" value={ "down:" + row.Key } data-row-move="down" aria-label={ i18n.T(ctx, "recipes.edit.moveDown", rowLabel(ctx, row)) }>
+			@iconArrow(false)
+		</button>
+		<button type="submit" class="icon-btn" name="action" value={ "remove:" + row.Key } data-row-move="remove" aria-label={ i18n.T(ctx, removeRowLabel(row), rowLabel(ctx, row)) }>
+			@iconClose()
+		</button>
+	</span>
+	if row.Error != "" {
+		<span class="field__error ing-row__error" id={ "ing-error-" + row.Key }>{ row.Error }</span>
+	}
 }
 
 // stepRow is one step of the editor: its text, an optional timer in

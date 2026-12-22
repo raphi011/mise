@@ -116,24 +116,28 @@ templ readOnlyRecipe(v ReadOnlyRecipeView, title bool) {
 					<h2 class="recipe-section__title" id="ingredients-title">{ i18n.T(ctx, "recipes.ingredients") }</h2>
 				</div>
 				if len(v.Ingredients) > 0 {
-					<ul class="list ingredients" role="list">
-						for _, ing := range v.Ingredients {
-							<li class="ingredient ingredient--static">
-								<span class="ingredient__name">
-									{ ing.Name }
-									if ing.Note != "" {
-										<span class="ingredient__note">{ ing.Note }</span>
+					{{ groups := ingredientGroups(v.Ingredients) }}
+					for i, g := range groups {
+						@ingredientGroupTitle("ingredient-group-"+itoa(i), g)
+						<ul class="list ingredients" role="list" { groupSource("ingredient-group-"+itoa(i), g, len(groups))... }>
+							for _, ing := range g.Items {
+								<li class="ingredient ingredient--static">
+									<span class="ingredient__name">
+										{ ing.Name }
+										if ing.Note != "" {
+											<span class="ingredient__note">{ ing.Note }</span>
+										}
+										if ing.Optional {
+											<span class="ingredient__opt">{ i18n.T(ctx, "recipes.optional") }</span>
+										}
+									</span>
+									if ing.Amount != "" {
+										<span class="ingredient__amount">{ ing.Amount }</span>
 									}
-									if ing.Optional {
-										<span class="ingredient__opt">{ i18n.T(ctx, "recipes.optional") }</span>
-									}
-								</span>
-								if ing.Amount != "" {
-									<span class="ingredient__amount">{ ing.Amount }</span>
-								}
-							</li>
-						}
-					</ul>
+								</li>
+							}
+						</ul>
+					}
 				} else {
 					<p class="muted">{ i18n.T(ctx, "recipes.noIngredients") }</p>
 				}

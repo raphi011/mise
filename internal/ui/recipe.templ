@@ -145,11 +145,14 @@ templ RecipeRegion(v RecipeView) {
 								<a class="section-action" href={ templ.SafeURL("/groceries/lists/" + v.ListID) }>{ i18n.T(ctx, "recipes.openList") }</a>
 							</span>
 						</div>
-						<ul class="list ingredients" role="list">
-							for _, ing := range v.Ingredients {
-								@ingredientRow(v, ing)
-							}
-						</ul>
+						for i, g := range ingredientGroups(v.Ingredients) {
+							@ingredientGroupTitle("ingredient-group-"+itoa(i), g)
+							<ul class="list ingredients" role="list" { groupLabelledBy("ingredient-group-"+itoa(i), g)... }>
+								for _, ing := range g.Items {
+									@ingredientRow(v, ing)
+								}
+							</ul>
+						}
 					} else {
 						<p class="muted">{ i18n.T(ctx, "recipes.noIngredients") }</p>
 					}
@@ -362,6 +365,13 @@ templ stepperButton(v RecipeView, n float64, disabled bool, expr, label, sign st
 		<button type="button" class="stepper__btn" disabled aria-label={ label }>{ sign }</button>
 	} else {
 		<a class="stepper__btn" href={ templ.SafeURL(v.ServingsHref(n)) } aria-label={ label } data-on:click__prevent={ expr }>{ sign }</a>
+	}
+}
+
+// ingredientGroupTitle is the heading of a group of ingredients.
+templ ingredientGroupTitle(id string, g ingredientGroup) {
+	if g.Name != "" {
+		<h3 class="ingredient-group" id={ id }>{ g.Name }</h3>
 	}
 }
 

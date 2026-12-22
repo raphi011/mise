@@ -89,7 +89,10 @@ func (s *Server) readEditor(w http.ResponseWriter, r *http.Request) (editorState
 	}
 	optional := st.vals["ing_opt"]
 	for i, k := range keys {
-		st.rows = append(st.rows, ui.IngredientRow{Key: k, Amount: strings.TrimSpace(amounts[i]), Name: strings.TrimSpace(names[i]), Optional: slices.Contains(optional, k)})
+		st.rows = append(st.rows, ui.IngredientRow{
+			Key: k, Amount: strings.TrimSpace(amounts[i]), Name: strings.TrimSpace(names[i]), Optional: slices.Contains(optional, k),
+			Heading: strings.HasPrefix(k, ui.GroupKeyPrefix),
+		})
 	}
 	texts, timers := st.vals["step"], st.vals["step_timer"]
 	if len(timers) != len(texts) {
@@ -205,6 +208,53 @@ func rowID(key string) uuid.UUID {
 	return id
 }
 
+// groupRow is the editor row of a group's heading.
+func groupRow(name string) ui.IngredientRow {
+	return ui.IngredientRow{Key: ui.GroupKeyPrefix + newRowKey(), Name: name, Heading: true}
+}
+
+// withHeading appends row to rows, after a heading where its group starts:
+// prev is the group of the ingredient before it, empty for the first.
+func withHeading(rows []ui.IngredientRow, prev, group string, row ui.IngredientRow) []ui.IngredientRow {
+	if group != prev {
+		rows = append(rows, groupRow(group))
+	}
+	return append(rows, row)
+}
+
+// moveRow moves row i up or down. An ingredient moves by one row, past a
+// heading into the next group. A heading takes its ingredients along and
+// trades places with the group next to it; above it, ingredients without a
+// heading join its group one by one. app.js does the same.
+func moveRow(rows []ui.IngredientRow, i int, up bool) {
+	groupEnd := func(i int) int {
+		for i++; i < len(rows) && !rows[i].Heading; i++ {
+		}
+		return i
+	}
+	from, mid, to := i, i+1, i+2 // rows[from:mid] trades places with rows[mid:to]
+	if up {
+		from, mid, to = i-1, i, i+1
+	}
+	if rows[i].Heading && up {
+		for h := i - 1; h >= 0; h-- {
+			if rows[h].Heading {
+				from, to = h, groupEnd(i)
+				break
+			}
+		}
+	} else if rows[i].Heading {
+		if mid = groupEnd(i); mid < len(rows) {
+			to = groupEnd(mid)
+		}
+	}
+	if from < 0 || mid >= len(rows) {
+		return
+	}
+	moved := slices.Concat(rows[mid:to], rows[from:mid])
+	copy(rows[from:to], moved)
+}
+
 // parsedRow turns a typed line ("2 tbsp soy sauce") into an editor row.
 func parsedRow(ctx context.Context, line string) (ui.IngredientRow, bool) {
 	in := recipes.ParseIngredient(line, i18n.Locale(ctx))
@@ -226,14 +276,17 @@ func (st *editorState) apply(ctx context.Context) bool {
 			st.vals.Set("ing_new", "")
 		}
 	case "up":
-		if idx > 0 {
-			st.rows[idx-1], st.rows[idx] = st.rows[idx], st.rows[idx-1]
+		if idx >= 0 {
+			moveRow(st.rows, idx, true)
 		}
 	case "down":
-		if idx >= 0 && idx < len(st.rows)-1 {
-			st.rows[idx+1], st.rows[idx] = st.rows[idx], st.rows[idx+1]
+		if idx >= 0 {
+			moveRow(st.rows, idx, false)
 		}
+	case "add-group":
+		st.rows = append(st.rows, groupRow(""))
 	case "remove":
+		// The ingredients below a removed heading join the group above.
 		if idx >= 0 {
 			st.rows = slices.Delete(st.rows, idx, idx+1)
 		}
@@ -271,9 +324,14 @@ func optionalInt(errs map[string]i18n.Key, field, v string) *int {
 	return &n
 }
 
+// ingredientRows are the form rows an ingredient comes from: its own, and
+// its group's heading or -1.
+type ingredientRows struct{ row, heading int }
+
 // input builds the domain input. rowOf maps the input's ingredient index
-// to the form row, for "ingredients.N" errors.
-func (st *editorState) input(ctx context.Context) (recipes.Input, []int, map[string]i18n.Key) {
+// to the form row, for "ingredients.N" errors. A heading without
+// ingredients is dropped.
+func (st *editorState) input(ctx context.Context) (recipes.Input, []ingredientRows, map[string]i18n.Key) {
 	errs := map[string]i18n.Key{}
 	lang := i18n.Locale(ctx)
 	v := st.vals
@@ -295,15 +353,20 @@ func (st *editorState) input(ctx context.Context) (recipes.Input, []int, map[str
 	} else {
 		in.Servings = n
 	}
-	var rowOf []int
+	var rowOf []ingredientRows
+	group, heading := "", -1
 	for i, row := range st.rows {
+		if row.Heading {
+			group, heading = row.Name, i
+			continue
+		}
 		if row.Name == "" && row.Amount == "" {
 			continue
 		}
-		rowOf = append(rowOf, i)
+		rowOf = append(rowOf, ingredientRows{row: i, heading: heading})
 		amount, note := groceries.ParseIngredientAmount(row.Amount, lang)
 		in.Ingredients = append(in.Ingredients, recipes.IngredientInput{
-			ID: rowID(row.Key), Name: row.Name, Amount: amount, Note: note, Optional: row.Optional,
+			ID: rowID(row.Key), Name: row.Name, Amount: amount, Note: note, Optional: row.Optional, Group: group,
 		})
 	}
 	st.steps = nonBlank(st.steps)
@@ -471,8 +534,10 @@ func importEditorState(ctx context.Context, job ai.Job) editorState {
 		st.vals.Add("tags", t)
 	}
 	lang := i18n.Locale(ctx)
+	group := ""
 	for _, ing := range d.Ingredients {
-		st.rows = append(st.rows, ui.IngredientRow{Key: newRowKey(), Name: ing.ItemName, Amount: recipes.AmountField(ing.Amount, "", lang)})
+		st.rows = withHeading(st.rows, group, ing.Group, ui.IngredientRow{Key: newRowKey(), Name: ing.ItemName, Amount: recipes.AmountField(ing.Amount, "", lang)})
+		group = ing.Group
 	}
 	for _, step := range d.Steps {
 		row := ui.StepRow{Text: step.Text}
@@ -515,8 +580,10 @@ func (s *Server) editRecipePage(w http.ResponseWriter, r *http.Request) {
 	for _, l := range rec.Links {
 		st.vals.Add("link", l.ID.String())
 	}
+	group := ""
 	for _, ing := range rec.Ingredients {
-		st.rows = append(st.rows, ui.IngredientRow{Key: savedRowKey(ing.ID), Name: ing.ItemName, Amount: recipes.AmountField(ing.Amount, ing.Note, lang), Optional: ing.Optional})
+		st.rows = withHeading(st.rows, group, ing.Group, ui.IngredientRow{Key: savedRowKey(ing.ID), Name: ing.ItemName, Amount: recipes.AmountField(ing.Amount, ing.Note, lang), Optional: ing.Optional})
+		group = ing.Group
 	}
 	for _, step := range rec.Steps {
 		row := ui.StepRow{Text: step.Text}
@@ -651,10 +718,15 @@ func (s *Server) saveRecipe(w http.ResponseWriter, r *http.Request, sc store.Sco
 }
 
 // editorErrors re-renders the editor with its messages, putting each
-// "ingredients.N" message on its row.
-func (s *Server) editorErrors(w http.ResponseWriter, r *http.Request, sc store.Scoped, id string, st editorState, rowOf []int, f ui.Form) {
-	for i, row := range rowOf {
-		st.rows[row].Error = f.Error("ingredients." + strconv.Itoa(i))
+// "ingredients.N" message on its row and each "ingredients.N.group" one on
+// the group's heading.
+func (s *Server) editorErrors(w http.ResponseWriter, r *http.Request, sc store.Scoped, id string, st editorState, rowOf []ingredientRows, f ui.Form) {
+	for i, rows := range rowOf {
+		field := "ingredients." + strconv.Itoa(i)
+		st.rows[rows.row].Error = f.Error(field)
+		if rows.heading >= 0 {
+			st.rows[rows.heading].Error = f.Error(field + ".group")
+		}
 	}
 	s.renderEditor(w, r, http.StatusUnprocessableEntity, sc, id, st, f)
 }

@@ -15,17 +15,24 @@ import (
 // model), before
 // its ingredients are matched to items.
 type Recipe struct {
-	Name        string   `json:"name"`
-	Description string   `json:"description,omitempty"`
-	PrepMin     int      `json:"prep_min,omitempty"` // 0: unknown
-	CookMin     int      `json:"cook_min,omitempty"`
-	Servings    int      `json:"servings,omitempty"`
-	SourceURL   string   `json:"source_url,omitempty"`
-	ImageURL    string   `json:"image_url,omitempty"`
-	Ingredients []string `json:"ingredients,omitempty"`
-	Steps       []Step   `json:"steps,omitempty"`
+	Name        string             `json:"name"`
+	Description string             `json:"description,omitempty"`
+	PrepMin     int                `json:"prep_min,omitempty"` // 0: unknown
+	CookMin     int                `json:"cook_min,omitempty"`
+	Servings    int                `json:"servings,omitempty"`
+	SourceURL   string             `json:"source_url,omitempty"`
+	ImageURL    string             `json:"image_url,omitempty"`
+	Ingredients []SourceIngredient `json:"ingredients,omitempty"`
+	Steps       []Step             `json:"steps,omitempty"`
 	// Keywords are tag candidates (keywords, category, cuisine).
 	Keywords []string `json:"keywords,omitempty"`
+}
+
+// SourceIngredient is one ingredient line of a recipe source.
+type SourceIngredient struct {
+	Text string `json:"text"`
+	// Group is the heading the line is listed under, if any.
+	Group string `json:"group,omitempty"`
 }
 
 // Step is one step of a recipe source.
@@ -69,7 +76,7 @@ func recipeFromNode(node map[string]any, base *url.URL) *Recipe {
 	}
 	for _, s := range strs(ings) {
 		if s = cleanText(s); s != "" {
-			r.Ingredients = append(r.Ingredients, s)
+			r.Ingredients = append(r.Ingredients, SourceIngredient{Text: s})
 		}
 	}
 	r.Steps = instructions(node["recipeInstructions"], 0)

@@ -162,7 +162,7 @@ func (s *Server) recipeView(ctx context.Context, sc store.Scoped, id *auth.Ident
 	for i, ing := range rec.Ingredients {
 		v.Ingredients = append(v.Ingredients, ui.IngredientView{
 			ID: ing.ID.String(), Name: ing.ItemName, Amount: amounts[i], Note: ing.Note, Optional: ing.Optional, On: st.On[ing.ItemID],
-			Uncounted: est.Lines[i].Uncounted,
+			Group: ing.Group, Uncounted: est.Lines[i].Uncounted,
 		})
 	}
 	on, total := st.Count(rec.Ingredients)

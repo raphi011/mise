@@ -1,10 +1,14 @@
 package ui
 
 import (
+	"context"
 	"encoding/json"
 	"hash/fnv"
 	"strconv"
 
+	"github.com/a-h/templ"
+
+	"github.com/raphi011/mise/internal/i18n"
 	"github.com/raphi011/mise/internal/images"
 )
 
@@ -253,9 +257,53 @@ type IngredientView struct {
 	Amount   string
 	Note     string
 	Optional bool
-	On       bool
+	// Group is the heading the ingredient is listed under, if any.
+	Group string
+	On    bool
 	// Uncounted marks an ingredient that is not in the nutrition estimate.
 	Uncounted bool
+}
+
+// ingredientGroup is a run of ingredients under one heading; Name is empty
+// for ingredients without one.
+type ingredientGroup struct {
+	Name  string
+	Items []IngredientView
+}
+
+// ingredientGroups splits ings where the group changes. A recipe without
+// groups is one group without a name.
+func ingredientGroups(ings []IngredientView) []ingredientGroup {
+	var out []ingredientGroup
+	for i, ing := range ings {
+		if i == 0 || ing.Group != ings[i-1].Group {
+			out = append(out, ingredientGroup{Name: ing.Group})
+		}
+		g := &out[len(out)-1]
+		g.Items = append(g.Items, ing)
+	}
+	return out
+}
+
+// groupLabelledBy names a group's list by its heading, when it has one.
+func groupLabelledBy(id string, g ingredientGroup) templ.Attributes {
+	if g.Name == "" {
+		return nil
+	}
+	return templ.Attributes{"aria-labelledby": id}
+}
+
+// groupSource marks a group's list with its name on pages other servers
+// import from (see groupIngredients in internal/ai).
+func groupSource(id string, g ingredientGroup, groups int) templ.Attributes {
+	if groups == 1 && g.Name == "" {
+		return nil
+	}
+	attrs := templ.Attributes{"data-ingredient-group": g.Name}
+	if g.Name != "" {
+		attrs["aria-labelledby"] = id
+	}
+	return attrs
 }
 
 // StepPart is plain text, or an ingredient mention with its amount.
@@ -381,13 +429,15 @@ func (v RecipeEditView) Cancel() string {
 	return RecipeHref(v.Slug)
 }
 
-// IngredientRow is one ingredient row of the editor. Key identifies the
-// row across reorders; Error is its translated message.
+// IngredientRow is one row of the editor's ingredients: an ingredient, or
+// with Heading the heading of a group, whose name is Name. Key identifies
+// the row across reorders; Error is its translated message.
 type IngredientRow struct {
 	Key      string
 	Amount   string
 	Name     string
 	Optional bool
+	Heading  bool
 	Error    string
 }
 
@@ -488,13 +538,31 @@ const MaxUploadBytes = images.MaxUploadBytes
 // row appended to the editor.
 const addRowAction = "$newing.trim() && @get('/recipes/editor/ingredient', {filterSignals: {include: /^newing$/}})"
 
-// rowLabel names an ingredient row in button labels.
-func rowLabel(r IngredientRow) string {
-	if r.Name != "" {
+// rowLabel names an editor row in button labels.
+func rowLabel(ctx context.Context, r IngredientRow) string {
+	switch {
+	case r.Heading && r.Name == "":
+		return i18n.T(ctx, "recipes.edit.groupUnnamed")
+	case r.Heading:
+		return i18n.T(ctx, "recipes.edit.groupNamed", r.Name)
+	case r.Name != "":
 		return r.Name
 	}
 	return r.Amount
 }
+
+// removeRowLabel is the label of a row's remove button. Removing a heading
+// keeps the ingredients below it.
+func removeRowLabel(r IngredientRow) i18n.Key {
+	if r.Heading {
+		return "recipes.edit.removeGroup"
+	}
+	return "recipes.edit.remove"
+}
+
+// GroupKeyPrefix starts the row keys of group headings, which post in the
+// same fields as ingredients.
+const GroupKeyPrefix = "g"
 
 // PhotoSrc is the photo the editor shows: the recipe's, else an import's.
 func (v RecipeEditView) PhotoSrc() string {

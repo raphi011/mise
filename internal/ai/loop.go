@@ -120,7 +120,7 @@ How to work:
 - When fetch_page is available and the page is only a teaser (for example it links to a print view of the same recipe), you may fetch another page on the same site.
 - When search_items is available, look up each ingredient in the household's grocery items and use the id of the item that is the same thing. Search with the plain ingredient name ("soy sauce", not "3 tbsp soy sauce"). Pick an item only when it really is that ingredient.
 - When create_item is available and no item fits an ingredient, propose one with a short, general name in the recipe's language (for example "Maple syrup") and the category it belongs to. You get back a reference like "new:1".
-- Finally call create_recipe exactly once with the whole recipe. Keep the recipe's own language; do not translate. Write each ingredient's text as the recipe writes it, amount included (for example "2 tbsp soy sauce"). Set item to an item id, a "new:N" reference, or "" when you have neither. Use 0 for unknown times and servings and "" for unknown text. Put a timer on a step only when the step says how long something takes. Tags are short category words (for example "vegan", "dinner").`
+- Finally call create_recipe exactly once with the whole recipe. Keep the recipe's own language; do not translate. Write each ingredient's text as the recipe writes it, amount included (for example "2 tbsp soy sauce"). Set item to an item id, a "new:N" reference, or "" when you have neither. When the recipe lists its ingredients under headings (for example "Sauce"), set group to the heading of each ingredient; otherwise set it to "", and never make up groups. Use 0 for unknown times and servings and "" for unknown text. Put a timer on a step only when the step says how long something takes. Tags are short category words (for example "vegan", "dinner").`
 
 // runLoop lets the model build a draft with the tools the household
 // allows. It returns ErrNoRecipe when the model finds no recipe, ErrRefused
@@ -242,8 +242,8 @@ func (l *loop) tools() []Tool {
 			"source_url":  str,
 			"ingredients": map[string]any{"type": "array", "items": map[string]any{
 				"type":                 "object",
-				"properties":           map[string]any{"text": str, "item": str},
-				"required":             []string{"text", "item"},
+				"properties":           map[string]any{"text": str, "item": str, "group": str},
+				"required":             []string{"text", "item", "group"},
 				"additionalProperties": false,
 			}},
 			"steps": map[string]any{"type": "array", "items": map[string]any{
@@ -399,8 +399,9 @@ type recipeInput struct {
 	Servings    int    `json:"servings"`
 	SourceURL   string `json:"source_url"`
 	Ingredients []struct {
-		Text string `json:"text"`
-		Item string `json:"item"`
+		Text  string `json:"text"`
+		Item  string `json:"item"`
+		Group string `json:"group"`
 	} `json:"ingredients"`
 	Steps []struct {
 		Text         string `json:"text"`
@@ -482,6 +483,7 @@ func (l *loop) draft(ctx context.Context, in recipeInput) (Draft, string, error)
 		if di.ItemName == "" {
 			continue
 		}
+		di.Group = groupName(ing.Group)
 		_, rest := groceries.ParseEntry(di.Text, l.in.Lang)
 		if id, err := uuid.Parse(ing.Item); err == nil {
 			if it, ok := known[id]; ok {

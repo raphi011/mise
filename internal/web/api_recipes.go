@@ -54,6 +54,8 @@ type ingredientJSON struct {
 	Name     string `json:"name"`
 	Amount   string `json:"amount"`
 	Optional bool   `json:"optional"`
+	// Group is the heading the ingredient is listed under, or "".
+	Group string `json:"group"`
 }
 
 type stepJSON struct {
@@ -99,7 +101,7 @@ func recipeToJSON(r recipes.Recipe, lang language.Tag) recipeJSON {
 		v.Tags = append(v.Tags, t.Name)
 	}
 	for _, i := range r.Ingredients {
-		v.Ingredients = append(v.Ingredients, ingredientJSON{ID: i.ID.String(), Name: i.ItemName, Amount: recipes.AmountField(i.Amount, i.Note, lang), Optional: i.Optional})
+		v.Ingredients = append(v.Ingredients, ingredientJSON{ID: i.ID.String(), Name: i.ItemName, Amount: recipes.AmountField(i.Amount, i.Note, lang), Optional: i.Optional, Group: i.Group})
 	}
 	for _, s := range r.Steps {
 		v.Steps = append(v.Steps, stepJSON{ID: s.ID.String(), Text: s.Text, TimerSeconds: s.TimerSeconds})
@@ -111,13 +113,16 @@ func recipeToJSON(r recipes.Recipe, lang language.Tag) recipeJSON {
 }
 
 // ingredientIn is an ingredient of a recipe being written: either a line
-// like "2 tbsp soy sauce" or an object {id, name, amount, optional}. With
-// an id the row keeps that ingredient of the recipe.
+// like "2 tbsp soy sauce" or an object {id, name, amount, optional,
+// group}. With an id the row keeps that ingredient of the recipe, and
+// without a group also the group it is in; clients that do not know about
+// groups leave them alone that way.
 type ingredientIn struct {
 	ID       uuid.UUID `json:"id"`
 	Name     string    `json:"name"`
 	Amount   string    `json:"amount"`
 	Optional bool      `json:"optional"`
+	Group    *string   `json:"group"`
 	line     string
 }
 
@@ -178,6 +183,11 @@ func (in recipeIn) input(lang language.Tag) recipes.Input {
 			row = recipes.IngredientInput{Name: i.Name, Amount: amount, Note: note}
 		}
 		row.ID, row.Optional = i.ID, i.Optional
+		if i.Group != nil {
+			row.Group = *i.Group
+		} else {
+			row.KeepGroup = true
+		}
 		out.Ingredients = append(out.Ingredients, row)
 	}
 	for _, s := range in.Steps {
