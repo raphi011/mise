@@ -258,7 +258,14 @@ func TestImportRunningAndCancel(t *testing.T) {
 	}
 
 	site.unblock()
-	live.next("reload when done", 5*time.Second, "window.location", page)
+	if ev := live.next("reload when done", 5*time.Second, navigatesTo(page)...); strings.Contains(ev, "<script") {
+		t.Errorf("reload when done sends a script:\n%s", ev)
+	}
+	// An import that is gone leads back to the library.
+	gone := anna.openLive("page=import&job=" + second)
+	if ev := gone.next("import gone", 5*time.Second, navigatesTo("/recipes")...); strings.Contains(ev, "<script") {
+		t.Errorf("import gone sends a script:\n%s", ev)
+	}
 	if body := anna.get(page).body; !strings.Contains(body, "Review import") || strings.Contains(body, "http-equiv") {
 		t.Errorf("finished import:\n%.3000s", body)
 	}
@@ -544,6 +551,13 @@ func TestImportDialog(t *testing.T) {
 	if !strings.Contains(bad.body, `id="import-body"`) || strings.Contains(bad.body, "<dialog") || !strings.Contains(bad.body, "not a url") {
 		t.Errorf("failed submit patches the dialog itself or loses the input:\n%.1500s", bad.body)
 	}
+
+	started := datastar(http.MethodPost, "/recipes/import", url.Values{"url": {newRecipeSite(t).URL + "/tofu"}})
+	m := regexp.MustCompile(`data-navigate="(/imports/[0-9a-f-]{36})"`).FindStringSubmatch(started.body)
+	if m == nil {
+		t.Fatalf("started import does not navigate:\n%.1500s", started.body)
+	}
+	started.expectNavigate(t, "start import", m[1])
 
 	// Without JavaScript it is still a page.
 	if p := anna.get("/recipes/import").expect(t, "import page", http.StatusOK); strings.Contains(p.body, "<dialog") {

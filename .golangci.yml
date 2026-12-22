@@ -21,6 +21,11 @@ linters:
         - pattern: '^store\.DB\.(ScopeFor|System)$'
           pkg: '^github\.com/raphi011/mise/internal/store$'
           msg: "unscoped store access is restricted to internal/{jobs,ai,live,auth}; use DB.Scope(ctx)"
+        # The Content-Security-Policy blocks inline scripts, so these do
+        # nothing in the browser.
+        - pattern: '^datastar\.ServerSentEventGenerator\.(ExecuteScript|Redirectf?|ConsoleLogf?|ConsoleError|DispatchCustomEvent|ReplaceURL|ReplaceURLQuerystring|Prefetch)$'
+          pkg: '^github\.com/starfederation/datastar-go/datastar$'
+          msg: "sends an inline script, which the Content-Security-Policy blocks; patch elements or signals (navigate for a redirect)"
   exclusions:
     rules:
       - path: '^internal/(jobs|ai|live|auth|store)/'
