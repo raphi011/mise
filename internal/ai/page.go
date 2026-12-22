@@ -25,7 +25,8 @@ type Page struct {
 	// Lang is the document's language (<html lang>), if it names one.
 	Lang language.Tag
 	// Recipe is the first schema.org Recipe in the page's JSON-LD, else
-	// in its microdata, or nil.
+	// in its microdata, or nil. Its ingredient groups come from the page's
+	// recipe card.
 	Recipe *Recipe
 	// Image is og:image, a fallback photo.
 	Image string
@@ -94,6 +95,9 @@ func ParsePage(res Fetched) Page {
 		if node := microdataRecipe(doc, res.URL); node != nil {
 			p.Recipe = recipeFromNode(node, res.URL)
 		}
+	}
+	if p.Recipe != nil {
+		groupIngredients(doc, p.Recipe.Ingredients)
 	}
 	p.Text = capText(collapseLines(text.String()))
 	return p

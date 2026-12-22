@@ -345,7 +345,7 @@ func reviewView(ctx context.Context, job ai.Job) ui.ImportReviewView {
 	v.Meta = strings.Join(meta, " · ")
 	counts := map[ai.Match]int{}
 	for i, ing := range d.Ingredients {
-		row := ui.ImportRow{Index: i, Text: ing.Text, Item: ing.ItemName, Match: string(ing.Match), Category: ing.Category, Icon: ing.Icon}
+		row := ui.ImportRow{Index: i, Text: ing.Text, Group: ing.Group, Item: ing.ItemName, Match: string(ing.Match), Category: ing.Category, Icon: ing.Icon}
 		if ing.ItemID != nil {
 			row.ItemID = ing.ItemID.String()
 		}

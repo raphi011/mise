@@ -35,24 +35,29 @@ templ CookPage(p Page, v CookView) {
 						{ i18n.T(ctx, "cook.ingredients", len(v.Ingredients)) }
 						<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg>
 					</summary>
-					<ul class="cook-ings__list" role="list">
-						for _, ing := range v.Ingredients {
-							<li class="cook-ings__row">
-								<span>
-									{ ing.Name }
-									if ing.Note != "" {
-										<span class="cook-ings__note">{ ing.Note }</span>
-									}
-									if ing.Optional {
-										<span class="cook-ings__note">{ i18n.T(ctx, "recipes.optional") }</span>
-									}
-								</span>
-								if ing.Amount != "" {
-									<span class="cook-ings__amount">{ ing.Amount }</span>
+					<div class="cook-ings__list">
+						for i, g := range ingredientGroups(v.Ingredients) {
+							@ingredientGroupTitle("cook-group-"+itoa(i), g)
+							<ul class="cook-ings__rows" role="list" { groupLabelledBy("cook-group-"+itoa(i), g)... }>
+								for _, ing := range g.Items {
+									<li class="cook-ings__row">
+										<span>
+											{ ing.Name }
+											if ing.Note != "" {
+												<span class="cook-ings__note">{ ing.Note }</span>
+											}
+											if ing.Optional {
+												<span class="cook-ings__note">{ i18n.T(ctx, "recipes.optional") }</span>
+											}
+										</span>
+										if ing.Amount != "" {
+											<span class="cook-ings__amount">{ ing.Amount }</span>
+										}
+									</li>
 								}
-							</li>
+							</ul>
 						}
-					</ul>
+					</div>
 				</details>
 			}
 			<div class="cook__chips" data-cook-chips>

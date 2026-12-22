@@ -17,6 +17,14 @@ func parse(t *testing.T, contentType, body string) ai.Page {
 	return ai.ParsePage(ai.Fetched{URL: u, ContentType: contentType, Body: []byte(body)})
 }
 
+func ingredientTexts(r *ai.Recipe) []string {
+	var out []string
+	for _, ing := range r.Ingredients {
+		out = append(out, ing.Text)
+	}
+	return out
+}
+
 const dalPage = `<!doctype html><html lang="en-GB"><head><title>Red lentil dal | Food</title>
 <meta property="og:image" content="/img/og.jpg">
 <script type="application/ld+json">{"@context":"https://schema.org","@graph":[
@@ -48,7 +56,7 @@ func TestParsePageJSONLD(t *testing.T) {
 	if r.PrepMin != 10 || r.CookMin != 50 || r.Servings != 4 {
 		t.Errorf("times %d/%d, servings %d", r.PrepMin, r.CookMin, r.Servings)
 	}
-	if !slices.Equal(r.Ingredients, []string{"250 g red lentils", "1 onion, finely chopped", "2 tbsp oil"}) {
+	if !slices.Equal(ingredientTexts(r), []string{"250 g red lentils", "1 onion, finely chopped", "2 tbsp oil"}) {
 		t.Errorf("ingredients %q", r.Ingredients)
 	}
 	var steps []string
@@ -167,7 +175,7 @@ func TestParsePageMicrodata(t *testing.T) {
 	if r.Name != "Käsespätzle" || r.ImageURL != "https://food.example/img/spaetzle.jpg" || r.CookMin != 45 || r.Servings != 4 {
 		t.Errorf("meta page: recipe %+v", r)
 	}
-	if !slices.Equal(r.Ingredients, []string{"400 g Spätzle", "200 g Bergkäse"}) {
+	if !slices.Equal(ingredientTexts(r), []string{"400 g Spätzle", "200 g Bergkäse"}) {
 		t.Errorf("meta page: ingredients %q", r.Ingredients)
 	}
 	// The link-only step points elsewhere and is dropped.
@@ -185,7 +193,7 @@ func TestParsePageMicrodata(t *testing.T) {
 	if r.Name != "Pancakes" || r.Servings != 2 || r.PrepMin != 10 || r.CookMin != 15 {
 		t.Errorf("inline page: recipe %+v", r)
 	}
-	if !slices.Equal(r.Ingredients, []string{"200 g flour", "2 eggs"}) {
+	if !slices.Equal(ingredientTexts(r), []string{"200 g flour", "2 eggs"}) {
 		t.Errorf("inline page: ingredients %q", r.Ingredients)
 	}
 	if got := steps(r); got != "Whisk everything.|Fry in butter." {
@@ -229,5 +237,57 @@ func TestParsePageCharsetAndText(t *testing.T) {
 	long := parse(t, "text/html", "<p>"+strings.Repeat("é", ai.MaxTextBytes)+"</p>")
 	if len(long.Text) > ai.MaxTextBytes || !strings.HasSuffix(long.Text, "é") {
 		t.Errorf("long text: %d bytes", len(long.Text))
+	}
+}
+
+// cardPage is a page whose JSON-LD lists four ingredients flat, with card
+// as its HTML.
+func cardPage(card string) string {
+	return `<html><head><script type="application/ld+json">{"@type":"Recipe","name":"Bean bowl",
+		"recipeIngredient":["1 can black beans (, drained)","1 tbsp oil","2 tbsp lime juice","1 tbsp oil"]}</script></head><body>` + card + `</body></html>`
+}
+
+// cardItem is one ingredient of a WP Recipe Maker card.
+func cardItem(name string) string {
+	return `<li class="wprm-recipe-ingredient"><span class="wprm-recipe-ingredient-amount">1</span> <span class="wprm-recipe-ingredient-name">` + name + `</span></li>`
+}
+
+func TestParsePageIngredientGroups(t *testing.T) {
+	wprm := func(groups ...string) string {
+		return `<div class="wprm-recipe-ingredients-container wprm-block">` + strings.Join(groups, "") + `</div>`
+	}
+	group := func(title string, items ...string) string {
+		return `<div class="wprm-recipe-ingredient-group">` + title + `<ul class="wprm-recipe-ingredients">` + strings.Join(items, "<div>Ad</div>") + `</ul></div>`
+	}
+	title := func(s string) string {
+		return `<h4 class="wprm-recipe-group-name wprm-recipe-ingredient-group-name">` + s + `</h4>`
+	}
+	beans, oil, lime := cardItem(`<a href="/beans">Black <b>beans</b></a>`), cardItem("oil"), cardItem("lime juice")
+	good := wprm(group("", beans, oil), group(title("For the  dressing:"), lime, oil))
+	for name, tc := range map[string]struct {
+		card string
+		want []string
+	}{
+		"groups":            {good, []string{"", "", "For the dressing", "For the dressing"}},
+		"second card fits":  {wprm(group(title("Other"), beans)) + good, []string{"", "", "For the dressing", "For the dressing"}},
+		"no headings":       {wprm(group("", beans, oil, lime, oil)), []string{"", "", "", ""}},
+		"no card":           {"<h4>Dressing</h4><ul><li>oil</li></ul>", []string{"", "", "", ""}},
+		"too few":           {wprm(group(title("Bowl"), beans, oil), group(title("Dressing"), lime)), []string{"", "", "", ""}},
+		"other order":       {wprm(group(title("Bowl"), oil, beans), group(title("Dressing"), lime, oil)), []string{"", "", "", ""}},
+		"other mise server": {`<ul data-ingredient-group=""><li>Black beans</li></ul><ul data-ingredient-group="Dressing"><li>Oil</li><li>Lime juice</li><li>Oil</li></ul>`, []string{"", "Dressing", "Dressing", "Dressing"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := parse(t, "text/html", cardPage(tc.card)).Recipe
+			if r == nil {
+				t.Fatal("no recipe")
+			}
+			var got []string
+			for _, ing := range r.Ingredients {
+				got = append(got, ing.Group)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("groups %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

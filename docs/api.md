@@ -65,7 +65,8 @@ Messages follow the token owner's language.
   "tags": ["quick"],
   "ingredients": [
     "400 g spaghetti",
-    {"name": "salt", "amount": "1 pinch", "optional": true}
+    {"name": "salt", "amount": "1 pinch", "optional": true},
+    {"name": "parsley", "amount": "1 bunch", "group": "Topping"}
   ],
   "steps": [
     "Boil the water.",
@@ -76,5 +77,11 @@ Messages follow the token owner's language.
 ```
 
 Ingredients and steps are either one line (amounts are read like the shopping list's add field, in the owner's language) or an object. An ingredient's `amount` may carry a note after the amount (`"600 g, gemischt"`, `"1 TL, rot"`); it is stored separately and returned joined again. To keep an existing ingredient across an update, send its `id` back. Recipes and cards carry `photo_url`, the path of the photo endpoint, or `null`; photos are stored as JPEG without their metadata, like uploads in the app.
+
+`group` splits a recipe's ingredients under headings ("Sauce", "Topping"). Ingredients next to each other with the same `group` are listed together; `""` means no heading, and so does an ingredient written as a line. Every ingredient of a response carries its `group`. A `PUT` treats groups like this:
+
+- An ingredient sent with its `id` and no `group` stays in its group, so clients that do not know about groups keep them.
+- `"group": ""` takes an ingredient out of its group.
+- An ingredient without an `id` and `group`, such as a plain line, has no group. Replacing all ingredients with lines therefore removes the groups.
 
 Amounts come back as one string ("400 g", "½ bunch"), formatted for the owner's language. Dates are `YYYY-MM-DD`; times are RFC 3339.

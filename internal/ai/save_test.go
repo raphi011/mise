@@ -19,7 +19,11 @@ const tofuPage = `<!doctype html><html lang="en"><head>
 <script type="application/ld+json">{"@type":"Recipe","name":"Crispy tofu","recipeYield":"3",
  "recipeIngredient":["400 g firm tofu","2 tbsp tamari or soy sauce","1 tbsp maple syrup"],
  "recipeInstructions":[{"@type":"HowToStep","text":"Press the tofu."},{"@type":"HowToStep","text":"Fry it."}]}</script>
-</head><body></body></html>`
+</head><body><div class="wprm-recipe-ingredients-container">
+<div class="wprm-recipe-ingredient-group"><ul><li class="wprm-recipe-ingredient"><span class="wprm-recipe-ingredient-name">firm tofu</span></li></ul></div>
+<div class="wprm-recipe-ingredient-group"><h4 class="wprm-recipe-ingredient-group-name">Glaze</h4><ul>
+<li class="wprm-recipe-ingredient"><span class="wprm-recipe-ingredient-name">tamari or soy sauce</span></li>
+<li class="wprm-recipe-ingredient"><span class="wprm-recipe-ingredient-name">maple syrup</span></li></ul></div></div></body></html>`
 
 func TestSaveImport(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.DB) {
@@ -83,9 +87,13 @@ func TestSaveImport(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var names []string
+		var names, groups []string
 		for _, ing := range rec.Ingredients {
-			names = append(names, ing.ItemName)
+			names, groups = append(names, ing.ItemName), append(groups, ing.Group)
+		}
+		// Picking an item for a row keeps its group.
+		if !slices.Equal(groups, []string{"", "Glaze", "Glaze"}) {
+			t.Errorf("saved groups %q", groups)
 		}
 		if rec.Name != "Crispy tofu" || rec.Servings != 3 || len(rec.Steps) != 2 || !slices.Equal(names, []string{"Firm tofu", "Soy sauce", "Maple syrup"}) ||
 			rec.Ingredients[1].ItemID != e.items["Soy sauce"] || rec.Ingredients[0].Amount.Text != "400 g" {

@@ -95,6 +95,8 @@ type ImportReviewView struct {
 type ImportRow struct {
 	Index int
 	Text  string
+	// Group is the heading the ingredient is listed under, if any.
+	Group string
 	Item  string
 	// ItemID is the matched item, empty for a new item.
 	ItemID string
@@ -103,6 +105,15 @@ type ImportRow struct {
 	Category string
 	// Icon is the catalogue icon key of a "catalog" row, "" for none.
 	Icon string
+}
+
+// startsImportGroup reports whether row i begins another group of
+// ingredients than the row before it.
+func startsImportGroup(rows []ImportRow, i int) bool {
+	if i == 0 {
+		return rows[i].Group != ""
+	}
+	return rows[i].Group != rows[i-1].Group
 }
 
 // ImportPickView is the item picker for one review row.

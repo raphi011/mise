@@ -395,7 +395,7 @@ func TestEditKeepsIngredientIDs(t *testing.T) {
 
 	edit := anna.open("/recipes/"+id+"/edit").expect(t, "editor", http.StatusOK)
 	var keys []string
-	for _, m := range regexp.MustCompile(`name="ing_key" value="([^"]+)"`).FindAllStringSubmatch(edit.body, -1) {
+	for _, m := range regexp.MustCompile(`name="ing_key" value="(r[^"]+)"`).FindAllStringSubmatch(edit.body, -1) {
 		keys = append(keys, m[1])
 	}
 	if len(keys) != 2 {

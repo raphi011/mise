@@ -1897,6 +1897,7 @@ label.stepper__value { display: flex; align-items: center; justify-content: cent
 .recipe-status__actions .section-action { border: none; background: none; font-family: inherit; cursor: pointer; }
 .recipe-status__actions > :not(:last-child) .section-action { margin-right: 0; }
 
+.ingredient-group { margin: 6px 0 -4px; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .ingredient { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 4px 4px 4px 14px; }
 .ingredient + .ingredient { border-top: 1px solid var(--surface-2); }
 .ingredient form { display: contents; }
@@ -2135,6 +2136,9 @@ a.menu__item:hover { color: var(--ink); background: var(--surface-2); }
 }
 
 .ing-row + .ing-row { border-top: 1px solid var(--surface-2); }
+.ing-row--group { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "fields moves" "error error"; align-items: center; background: var(--surface-2); }
+.ing-row--group .ing-row__fields { grid-template-columns: minmax(0, 1fr); }
+.ing-row--group .ing-row__name { font-weight: 600; }
 .ing-row__fields { grid-area: fields; display: grid; grid-template-columns: 7.5em minmax(0, 1fr); gap: 8px; }
 .ing-row__fields .input { height: var(--target); }
 .ing-row__opt { grid-area: opt; display: flex; align-items: center; gap: 8px; min-height: var(--target); font-size: 13px; color: var(--ink-2); cursor: pointer; }
@@ -2213,7 +2217,7 @@ a.menu__item:hover { color: var(--ink); background: var(--surface-2); }
    room; the editor's ingredient column is narrow on mid-sized screens. */
 .ing-rows { container-type: inline-size; }
 @container (min-width: 560px) {
-  .ing-row { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "fields opt moves" "error error error"; align-items: center; }
+  .ing-row:not(.ing-row--group) { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "fields opt moves" "error error error"; align-items: center; }
 }
 
 /* Groceries: the recipe an entry came from. */
@@ -2990,7 +2994,10 @@ button.menu__item:hover { background: var(--surface-2); }
 .cook-ings__toggle::-webkit-details-marker { display: none; }
 .cook-ings__toggle svg:last-child { margin-left: auto; transition: transform 0.15s; }
 .cook-ings[open] .cook-ings__toggle svg:last-child { transform: rotate(180deg); }
-.cook-ings__list { margin: 0; padding: 0 14px 8px; list-style: none; max-height: 45dvh; overflow-y: auto; }
+.cook-ings__list { padding: 0 14px 8px; max-height: 45dvh; overflow-y: auto; }
+.cook-ings__list .ingredient-group { margin: 12px 0 0; }
+.cook-ings__rows { margin: 0; padding: 0; list-style: none; }
+.cook-ings__rows + .cook-ings__rows { margin-top: 12px; }
 .cook-ings__row { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; font-size: 15px; }
 .cook-ings__row + .cook-ings__row { border-top: 1px solid var(--line-soft); }
 .cook-ings__note { display: block; font-size: 13px; color: var(--muted); }
@@ -3171,6 +3178,7 @@ details.import-activity:not([open]) { gap: 0; }
   border-bottom: 1px solid var(--line-soft);
   font-size: 14px;
 }
+.import-table__group { padding: 14px 0 6px; border-bottom: 1px solid var(--line-soft); font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .import-table__head { display: none; }
 .import-table__text { grid-area: text; overflow-wrap: anywhere; }
 .import-table__item { grid-area: item; display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; }

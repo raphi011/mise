@@ -79,6 +79,9 @@ type Ingredient struct {
 	// Note is what follows the amount ("gemischt" in "600 g gemischt").
 	Note     string
 	Optional bool
+	// Group is the heading the ingredient is listed under, or empty.
+	// Consecutive ingredients with the same Group form one group.
+	Group string
 	// Icon is the icon key to show for the item, "" for none.
 	Icon string
 }
@@ -138,6 +141,12 @@ type IngredientInput struct {
 	Amount   groceries.Amount
 	Note     string
 	Optional bool
+	// Group is the heading the ingredient is listed under, or empty; see
+	// Ingredient.Group.
+	Group string
+	// KeepGroup makes Update ignore Group for a row that keeps its ID and
+	// leave the group as it is, for writers that do not know about groups.
+	KeepGroup bool
 	// Category names the category a new item is filed under when saving
 	// creates it (imports propose one); ignored for existing items and
 	// categories the household does not have.
@@ -166,6 +175,7 @@ const (
 	maxItemNameLen    = 80
 	maxAmountLen      = 40
 	maxNoteLen        = 80
+	MaxGroupLen       = 80
 	maxMinutes        = 24 * 60
 	maxTimerSeconds   = maxMinutes * 60
 	maxServings       = 100
@@ -249,6 +259,8 @@ func (in *Input) clean() error {
 		checkLen(errs, field, ing.Amount.Text, maxAmountLen)
 		ing.Note = strings.TrimSpace(ing.Note)
 		checkLen(errs, field, ing.Note, maxNoteLen)
+		ing.Group = strings.Join(strings.Fields(ing.Group), " ")
+		checkLen(errs, field+".group", ing.Group, MaxGroupLen)
 	}
 
 	steps := in.Steps[:0:0]
@@ -530,20 +542,24 @@ func (s *Service) writeIngredients(ctx context.Context, q store.Querier, sc stor
 		// A row keeps its ID once; a repeated or unknown ID adds a row.
 		if stale[ing.ID] {
 			delete(stale, ing.ID)
+			group := &ing.Group
+			if ing.KeepGroup {
+				group = nil
+			}
 			if _, err := q.Exec(ctx, `UPDATE recipe_ingredients SET item_id = ?, quantity = ?, unit = ?, amount_text = ?,
-					note = ?, optional = ?, position = ?, updated_at = ?
+					note = ?, optional = ?, group_name = COALESCE(?, group_name), position = ?, updated_at = ?
 				WHERE household_id = ? AND recipe_id = ? AND id = ?`,
 				itemID, ing.Amount.Quantity, nullable(ing.Amount.Unit), ing.Amount.Text,
-				ing.Note, ing.Optional, i, now, hh, id, ing.ID); err != nil {
+				ing.Note, ing.Optional, group, i, now, hh, id, ing.ID); err != nil {
 				return false, err
 			}
 			continue
 		}
 		if _, err := q.Exec(ctx, `INSERT INTO recipe_ingredients (id, household_id, recipe_id, item_id, quantity, unit,
-				amount_text, note, optional, position, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				amount_text, note, optional, group_name, position, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			store.NewID(), hh, id, itemID, ing.Amount.Quantity, nullable(ing.Amount.Unit),
-			ing.Amount.Text, ing.Note, ing.Optional, i, now, now); err != nil {
+			ing.Amount.Text, ing.Note, ing.Optional, ing.Group, i, now, now); err != nil {
 			return false, err
 		}
 	}
@@ -697,17 +713,18 @@ func loadMethod(ctx context.Context, q store.Reader, hh, id uuid.UUID, out *Reci
 		AmountText string
 		Note       string
 		Optional   bool
+		GroupName  string
 		Icon       *string
 		CatalogKey *string
 	}
-	if err := q.Select(ctx, &ings, `SELECT ri.id, ri.item_id, i.name AS item_name, i.icon, i.catalog_key, ri.quantity, ri.unit, ri.amount_text, ri.note, ri.optional
+	if err := q.Select(ctx, &ings, `SELECT ri.id, ri.item_id, i.name AS item_name, i.icon, i.catalog_key, ri.quantity, ri.unit, ri.amount_text, ri.note, ri.optional, ri.group_name
 		FROM recipe_ingredients ri JOIN items i ON i.household_id = ri.household_id AND i.id = ri.item_id
 		WHERE ri.household_id = ? AND ri.recipe_id = ? ORDER BY ri.position`, hh, id); err != nil {
 		return err
 	}
 	for _, ri := range ings {
 		out.Ingredients = append(out.Ingredients, Ingredient{
-			ID: ri.ID, ItemID: ri.ItemID, ItemName: ri.ItemName, Note: ri.Note, Optional: ri.Optional, Icon: groceries.ShowIcon(ri.Icon, ri.CatalogKey),
+			ID: ri.ID, ItemID: ri.ItemID, ItemName: ri.ItemName, Note: ri.Note, Optional: ri.Optional, Group: ri.GroupName, Icon: groceries.ShowIcon(ri.Icon, ri.CatalogKey),
 			Amount: groceries.Amount{Quantity: ri.Quantity, Unit: deref(ri.Unit), Text: ri.AmountText},
 		})
 	}
