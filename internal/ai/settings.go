@@ -78,7 +78,12 @@ var DefaultPermissions = Permissions{FetchPage: true, SearchItems: true}
 // Settings are a household's AI settings as the settings page shows them.
 // The API key itself is never part of them.
 type Settings struct {
-	Enabled  bool
+	// Enabled is the master switch: without it nothing calls the model.
+	Enabled bool
+	// AllowAssistant also turns on the chat assistant, which can read and
+	// change everything its member can. Off until an admin turns it on.
+	AllowAssistant bool
+
 	Provider Provider
 	Endpoint string
 	Model    string
@@ -108,7 +113,9 @@ type Connection struct {
 
 // SettingsInput is a submitted settings form.
 type SettingsInput struct {
-	Enabled  bool
+	Enabled        bool
+	AllowAssistant bool
+
 	Provider Provider
 	Endpoint string
 	Model    string
@@ -133,6 +140,16 @@ func (s *Service) Settings(ctx context.Context, sc store.Scoped) (Settings, erro
 		}
 	}
 	return st, nil
+}
+
+// AssistantOn reports whether the household has turned on AI and the
+// assistant. It is one read by primary key.
+func (s *Service) AssistantOn(ctx context.Context, sc store.Scoped) (bool, error) {
+	row, err := s.settingsRow(ctx, sc.Read(), sc)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil && row.Enabled && row.AllowAssistant, err
 }
 
 // Connection returns the connection of an enabled household, with the key
@@ -197,16 +214,16 @@ func (s *Service) SaveSettings(ctx context.Context, sc store.Scoped, by uuid.UUI
 		}
 		_, err = q.Exec(ctx, `
 			INSERT INTO ai_settings (household_id, enabled, provider, endpoint, model, api_key_enc,
-				allow_fetch_page, allow_search_items, allow_create_item, tested_at, test_ok, updated_by, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				allow_fetch_page, allow_search_items, allow_create_item, allow_assistant, tested_at, test_ok, updated_by, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (household_id) DO UPDATE SET
 				enabled = excluded.enabled, provider = excluded.provider, endpoint = excluded.endpoint,
 				model = excluded.model, api_key_enc = excluded.api_key_enc,
 				allow_fetch_page = excluded.allow_fetch_page, allow_search_items = excluded.allow_search_items,
-				allow_create_item = excluded.allow_create_item, tested_at = excluded.tested_at,
+				allow_create_item = excluded.allow_create_item, allow_assistant = excluded.allow_assistant, tested_at = excluded.tested_at,
 				test_ok = excluded.test_ok, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
 			sc.HouseholdID(), in.Enabled, string(in.Provider), in.Endpoint, in.Model, keyEnc,
-			in.Permissions.FetchPage, in.Permissions.SearchItems, in.Permissions.CreateItem,
+			in.Permissions.FetchPage, in.Permissions.SearchItems, in.Permissions.CreateItem, in.AllowAssistant,
 			testedAt, testOK, by, now, now)
 		if err != nil {
 			return fmt.Errorf("ai: save settings: %w", err)
@@ -314,13 +331,16 @@ type settingsRow struct {
 	AllowFetchPage   bool
 	AllowSearchItems bool
 	AllowCreateItem  bool
+	AllowAssistant   bool
 	TestedAt         *store.Time
 	TestOK           *bool
 }
 
 func (r settingsRow) settings() Settings {
 	st := Settings{
-		Enabled:  r.Enabled,
+		Enabled:        r.Enabled,
+		AllowAssistant: r.AllowAssistant,
+
 		Provider: r.Provider,
 		Endpoint: r.Endpoint,
 		Model:    r.Model,
@@ -343,7 +363,7 @@ func (s *Service) settingsRow(ctx context.Context, q store.Reader, sc store.Scop
 	var row settingsRow
 	err := q.Get(ctx, &row, `
 		SELECT enabled, provider, endpoint, model, api_key_enc, allow_fetch_page, allow_search_items,
-			allow_create_item, tested_at, test_ok
+			allow_create_item, allow_assistant, tested_at, test_ok
 		FROM ai_settings WHERE household_id = ?`, sc.HouseholdID())
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return row, fmt.Errorf("ai: settings: %w", err)

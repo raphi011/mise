@@ -3,30 +3,12 @@ package ui
 import "github.com/raphi011/mise/internal/i18n"
 
 // HouseholdSettingsView is Settings › Household (admins): the household's
-// name, time zone, week start and default language, and the recipe sites
-// the recipe search asks.
+// name, time zone, week start and default language.
 type HouseholdSettingsView struct {
 	// Form holds household, timezone, week_start and language.
 	Form      Form
 	Languages []Option
-	// SiteGroups are the recipe sites by language.
-	SiteGroups []SiteGroup
 	Notice     string
-}
-
-// SiteGroup is the recipe sites in one language.
-type SiteGroup struct {
-	// Lang is the language's code ("DE"); Name names it in the viewer's
-	// language.
-	Lang  string
-	Name  string
-	Sites []SiteToggle
-}
-
-// SiteToggle is a recipe site and whether the household searches it.
-type SiteToggle struct {
-	Name string
-	On   bool
 }
 
 templ HouseholdSettings(p Page, v HouseholdSettingsView) {
@@ -66,33 +48,6 @@ templ HouseholdSettings(p Page, v HouseholdSettingsView) {
 					@fieldError("household-language-error", v.Form.Error("language"))
 				</div>
 			</div>
-			<section class="stack" id="sites" aria-labelledby="sites-title">
-				<div class="settings-section__head">
-					<span class="settings-section__titles">
-						<h2 class="section-title" id="sites-title">{ i18n.T(ctx, "household.settings.sites") }</h2>
-						<span class="settings-section__desc">{ i18n.T(ctx, "household.settings.sitesNote") }</span>
-					</span>
-				</div>
-				for _, g := range v.SiteGroups {
-					<fieldset class="form-group">
-						<legend class="form-group__title">
-							{ g.Name }
-							<span class="lang-badge" aria-hidden="true">{ g.Lang }</span>
-						</legend>
-						<div class="card toggle-rows">
-							for _, st := range g.Sites {
-								<label class="toggle-row">
-									<span class="toggle-row__text">
-										<span class="toggle-row__title">{ st.Name }</span>
-									</span>
-									<input type="checkbox" role="switch" name="sites" value={ st.Name } checked?={ st.On }/>
-								</label>
-							}
-						</div>
-					</fieldset>
-				}
-				<span class="settings-section__foot">{ i18n.T(ctx, "household.settings.sitesFoot") }</span>
-			</section>
 			<div>
 				<button class="btn btn--primary" type="submit">{ i18n.T(ctx, "form.save") }</button>
 			</div>

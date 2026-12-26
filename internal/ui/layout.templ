@@ -60,6 +60,8 @@ type Page struct {
 	// device keeps offline; Offline allows it to keep anything.
 	Viewer  string
 	Offline bool
+	// Assistant is set when the household has the chat assistant turned on.
+	Assistant *AssistantWidget
 }
 
 func fontFaces() string {
@@ -126,6 +128,7 @@ templ document(p Page) {
 			if !p.Public {
 				<script type="module" src={ Asset("js/app.js") }></script>
 				<script type="module" src={ Asset("js/offline.js") }></script>
+				<script type="module" src={ Asset("js/assistant.js") }></script>
 				<script type="module" src={ Asset("js/datastar.js") }></script>
 			}
 		</head>
@@ -179,6 +182,9 @@ templ Layout(p Page) {
 				</div>
 			</main>
 		</div>
+		if p.Assistant != nil && !p.Assistant.OnPage {
+			@AssistantDock(*p.Assistant)
+		}
 		if p.Households != nil {
 			@householdSheet(p.Households)
 		}

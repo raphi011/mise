@@ -209,7 +209,8 @@ func (s *Server) offlineIndex(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	app := digest(buildinfo.Version(), ui.Asset("css/app.css"), ui.Asset("js/app.js"), ui.Asset("js/offline.js"), ui.Asset("js/datastar.js"))
+	app := digest(buildinfo.Version(), ui.Asset("css/app.css"), ui.Asset("js/app.js"), ui.Asset("js/offline.js"),
+		ui.Asset("js/assistant.js"), ui.Asset("js/datastar.js"))
 	v := offlineIndexView{Viewer: viewerKey(id), App: app, Photos: []string{}, Recipes: []offlineRecipe{}}
 	add := func(url string, shows any) error {
 		b, err := json.Marshal(shows)

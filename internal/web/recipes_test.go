@@ -3,10 +3,12 @@ package web
 import (
 	"bytes"
 	"fmt"
+	"html"
 	"image"
 	"image/color"
 	"image/png"
 	"log/slog"
+	"maps"
 	"mime/multipart"
 	"net/http"
 	"net/url"
@@ -755,5 +757,92 @@ func TestStepMentionIcon(t *testing.T) {
 		if !strings.Contains(page.body, `class="mention"><i class="mention__icon"`) {
 			t.Errorf("no icon in the soy sauce mention:\n%.3000s", page.body)
 		}
+	})
+}
+
+// An open recipe page follows when the recipe's own servings change, unless
+// the viewer had chosen others.
+func TestRecipePageFollowsServings(t *testing.T) {
+	_, srv := startServer(t, storetest.SQLite(t))
+	anna, _ := household(t, srv)
+	form := soup("Leek soup")
+	form.Set("servings", "2")
+	id := createRecipe(t, anna, form)
+	open := func(signals string) *stream {
+		st := anna.openLive("page=recipe&id=" + id + "&datastar=" + url.QueryEscape(signals))
+		st.next("initial", liveDeadline, `id="recipe-live"`)
+		return st
+	}
+	same, other := open(`{"servings":2,"base":2}`), open(`{"servings":3,"base":2,"own":true}`)
+	form.Set("servings", "4")
+	anna.post("/recipes/"+id+"/edit", form).expect(t, "edit", http.StatusSeeOther)
+	same.next("the page at the new servings", liveDeadline, `id="recipe-live"`, `size="3" value="4"`)
+	same.next("signals", liveDeadline, `"servings":4`, `"base":4`)
+	other.next("the viewer's own servings", liveDeadline, `id="recipe-live"`, `size="3" value="3"`)
+	other.next("signals", liveDeadline, `"servings":3`, `"base":4`)
+	// A page that was away catches up when its stream opens again.
+	st := anna.openLive("page=recipe&id=" + id + "&datastar=" + url.QueryEscape(`{"servings":2,"base":2}`))
+	st.next("caught up", liveDeadline, `size="3" value="4"`)
+	// Chosen servings stay, also where the recipe has come to have the same.
+	own := anna.openLive("page=recipe&id=" + id + "&datastar=" + url.QueryEscape(`{"servings":2,"base":2,"own":true}`))
+	own.next("chosen", liveDeadline, `size="3" value="2"`)
+}
+
+// The editor doesn't save over what someone changed since it was opened,
+// unless told to.
+func TestEditorConflict(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.DB) {
+		_, srv := startServer(t, db)
+		anna, ben := household(t, srv)
+		id := createRecipe(t, anna, soup("Leek soup"))
+		path := "/recipes/" + id + "/edit"
+		version := regexp.MustCompile(`name="updated_at" value="([^"]+)"`)
+		overwrite := regexp.MustCompile(`name="action" value="(overwrite:[^"]+)"`)
+		form := func(b *browser, name string) url.Values {
+			f := soup(name)
+			f.Set("updated_at", version.FindStringSubmatch(b.open(path).body)[1])
+			return f
+		}
+		name := func() string {
+			return regexp.MustCompile(`id="recipe-name"[^>]*value="([^"]*)"`).FindStringSubmatch(anna.open(path).body)[1]
+		}
+
+		annas, bens := form(anna, "Anna's soup"), form(ben, "Ben's soup")
+		ben.post(path, bens).expect(t, "ben saves", http.StatusSeeOther)
+		annas.Set("notes", "typed for long")
+		p := anna.post(path, annas).expect(t, "anna saves", http.StatusConflict)
+		for _, want := range []string{"Anna&#39;s soup", "typed for long", `href="` + path + `"`, `role="alert"`, "400 g"} {
+			if !strings.Contains(p.body, want) {
+				t.Errorf("conflict page has no %q", want)
+			}
+		}
+		if got := name(); got != "Ben&#39;s soup" {
+			t.Fatalf("after the refused save: %s", got)
+		}
+		// Save on that page is refused again, also after adding a row.
+		annas.Set("updated_at", version.FindStringSubmatch(p.body)[1])
+		anna.post(path, annas).expect(t, "save again", http.StatusConflict)
+		row := maps.Clone(annas)
+		row.Set("action", "add-step")
+		if again := version.FindStringSubmatch(anna.post(path, row).expect(t, "add a step", http.StatusOK).body)[1]; again != annas.Get("updated_at") {
+			t.Errorf("version after a row action %s, want %s", again, annas.Get("updated_at"))
+		}
+		// Over it, but not over what came after it.
+		annas.Set("action", html.UnescapeString(overwrite.FindStringSubmatch(p.body)[1]))
+		ben.post(path, form(ben, "Ben's other soup")).expect(t, "ben again", http.StatusSeeOther)
+		p = anna.post(path, annas).expect(t, "overwrite something newer", http.StatusConflict)
+		annas.Set("action", html.UnescapeString(overwrite.FindStringSubmatch(p.body)[1]))
+		anna.post(path, annas).expect(t, "overwrite", http.StatusSeeOther)
+		if got := name(); got != "Anna&#39;s soup" {
+			t.Errorf("after overwriting: %s", got)
+		}
+
+		// What only looks at the recipe, or uploads a photo with the form,
+		// is no conflict.
+		own := form(anna, "With photo")
+		ben.post("/recipes/"+id+"/favourite", url.Values{"on": {"true"}})
+		ben.post("/recipes/"+id+"/ingredients/all", url.Values{"servings": {"4"}})
+		ben.post("/recipes/"+id+"/cooked", nil)
+		anna.postMultipart(path, own, "a.png", pngBytes(t)).expect(t, "save with a photo", http.StatusSeeOther)
 	})
 }

@@ -812,7 +812,7 @@ function mark() {
     }
     return;
   }
-  for (const el of document.querySelectorAll("main a, main button, .cook a, .cook button, .nav a, dialog a, dialog button, .stepper__input")) {
+  for (const el of document.querySelectorAll("main a, main button, .assistant a, .assistant button, .cook a, .cook button, .nav a, dialog a, dialog button, .stepper__input")) {
     if (el.hasAttribute("data-needs-net") || !needsNet(el)) continue;
     el.setAttribute("data-needs-net", "");
     el.setAttribute("aria-disabled", "true");
@@ -1077,6 +1077,8 @@ if (viewer && "serviceWorker" in navigator) {
 document.addEventListener("datastar-fetch", (e) => {
   switch (e.detail.type) {
     case "datastar-patch-elements":
+      // The assistant's stream says nothing about the page.
+      if (e.detail.el.closest?.("#assistant")) break;
       // The page's live stream is through: what it shows is current.
       fresh = Date.now();
       if (savedAt && e.detail.el !== document.body) {

@@ -12,6 +12,7 @@ import (
 	"golang.org/x/text/language"
 
 	"github.com/raphi011/mise/internal/ai"
+	"github.com/raphi011/mise/internal/assistant"
 	"github.com/raphi011/mise/internal/auth"
 	"github.com/raphi011/mise/internal/groceries"
 	"github.com/raphi011/mise/internal/images"
@@ -26,8 +27,8 @@ const DefaultInterval = time.Hour
 // removed or cleared, deleted shopping lists (with their entries), removed
 // planned meals and deleted recipes (with their ingredients, steps, tags,
 // favourites, cook history and planned meals). It
-// also deletes password-reset tokens that expired or were used, and old
-// recipe imports.
+// also deletes password-reset tokens that expired or were used, old recipe
+// imports and old assistant conversations.
 type Sweeper struct {
 	db       *store.DB
 	log      *slog.Logger
@@ -77,6 +78,8 @@ type Swept struct {
 	// approved within auth.UnusedClientTTL, or not within auth.RefreshTTL.
 	Grants  int64
 	Clients int64
+	// Turns are assistant messages older than assistant.Retention.
+	Turns int64
 	// Ops are records of device writes older than groceries.OpRetention.
 	Ops int64
 }
@@ -159,6 +162,13 @@ func (s *Sweeper) Sweep(ctx context.Context) (Swept, error) {
 		if out.Clients, err = res.RowsAffected(); err != nil {
 			return err
 		}
+		res, err = q.Exec(ctx, `DELETE FROM assistant_turns WHERE created_at < ?`, store.T(s.now().Add(-assistant.Retention)))
+		if err != nil {
+			return err
+		}
+		if out.Turns, err = res.RowsAffected(); err != nil {
+			return err
+		}
 		res, err = q.Exec(ctx, `DELETE FROM applied_ops WHERE created_at < ?`, store.T(s.now().Add(-groceries.OpRetention)))
 		if err != nil {
 			return err
@@ -221,7 +231,8 @@ func (s *Sweeper) Run(ctx context.Context) {
 			s.log.InfoContext(ctx, "swept soft-deleted rows",
 				slog.Int64("entries", swept.Entries), slog.Int64("lists", swept.Lists), slog.Int64("meals", swept.Meals),
 				slog.Int64("recipes", swept.Recipes), slog.Int64("images", swept.Images), slog.Int64("imports", swept.Imports),
-				slog.Int64("oauth_grants", swept.Grants), slog.Int64("oauth_clients", swept.Clients), slog.Int64("ops", swept.Ops))
+				slog.Int64("oauth_grants", swept.Grants), slog.Int64("oauth_clients", swept.Clients), slog.Int64("ops", swept.Ops),
+				slog.Int64("assistant_turns", swept.Turns))
 		}
 		select {
 		case <-ctx.Done():

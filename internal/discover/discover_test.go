@@ -183,7 +183,7 @@ func TestIchkocheSearchURL(t *testing.T) {
 func TestIchkocheResults(t *testing.T) {
 	f := &fakeFetcher{pages: map[string]string{searchURL: fixture(t)}}
 	s := discover.New(f, []discover.Site{discover.Ichkoche()}, nil)
-	res := s.Search(t.Context(), "knödel", []string{"ichkoche.at"}, 1)
+	res := s.Search(t.Context(), "knödel", []discover.Site{discover.Ichkoche()}, 1)
 	// The article teaser, the member's cookbook entry, the repeated recipe
 	// and the link to another site are left out.
 	want := []discover.Hit{
@@ -217,11 +217,7 @@ func TestSearchMerge(t *testing.T) {
 	}}
 	s := discover.New(f, []discover.Site{a, b}, nil)
 	ctx := t.Context()
-	both := []string{"a.test", "b.test"}
-
-	if got := s.Sites(); len(got) != 2 || got[0].Name() != "a.test" || !s.HasSite("b.test") || s.HasSite("c.test") {
-		t.Errorf("sites %v", got)
-	}
+	both := []discover.Site{a, b}
 
 	res := s.Search(ctx, "tofu", both, 1)
 	if got, want := urls(res.Hits), []string{"a.test /r/a1", "b.test /r/b1", "a.test /r/a2", "a.test /r/a3"}; !slices.Equal(got, want) {
@@ -245,14 +241,14 @@ func TestSearchMerge(t *testing.T) {
 		t.Errorf("pages 1-2 fetched %q", got)
 	}
 
-	// Naming one site searches it alone; an unknown site nothing.
-	res = s.Search(ctx, "tofu", []string{"b.test"}, 3)
+	// One site is searched alone; no site not at all.
+	res = s.Search(ctx, "tofu", []discover.Site{b}, 3)
 	if got := urls(res.Hits); !slices.Equal(got, []string{"b.test /r/b1"}) || res.More {
 		t.Errorf("b.test only: %q, more %v", got, res.More)
 	}
 	f.reset()
-	if res := s.Search(ctx, "tofu", []string{"c.test"}, 1); len(res.Hits) != 0 || len(f.took()) != 0 {
-		t.Errorf("unknown site: %+v, fetched %q", res, f.took())
+	if res := s.Search(ctx, "tofu", nil, 1); len(res.Hits) != 0 || len(f.took()) != 0 {
+		t.Errorf("no site: %+v, fetched %q", res, f.took())
 	}
 }
 
@@ -264,7 +260,7 @@ func TestSearchUnavailable(t *testing.T) {
 	f := &fakeFetcher{pages: map[string]string{a.search("tofu", 1): results(false, "a1")}}
 	s := discover.New(f, []discover.Site{down, a}, func() time.Time { return now })
 	ctx := t.Context()
-	both := []string{"a.test", "down.test"}
+	both := []discover.Site{down, a}
 
 	if s.Cached("tofu", both, 1) {
 		t.Error("cached before the first search")
@@ -298,11 +294,11 @@ func TestSearchUnavailable(t *testing.T) {
 	f.pages[down.search("soup", 1)] = results(false, "d1")
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	s.Search(canceled, "soup", []string{"down.test"}, 1)
-	if s.Cached("soup", []string{"down.test"}, 1) {
+	s.Search(canceled, "soup", []discover.Site{down}, 1)
+	if s.Cached("soup", []discover.Site{down}, 1) {
 		t.Error("canceled search cached")
 	}
-	if got := urls(s.Search(ctx, "soup", []string{"down.test"}, 1).Hits); !slices.Equal(got, []string{"down.test /r/d1"}) {
+	if got := urls(s.Search(ctx, "soup", []discover.Site{down}, 1).Hits); !slices.Equal(got, []string{"down.test /r/d1"}) {
 		t.Errorf("after cancel: %q", got)
 	}
 }
@@ -312,7 +308,7 @@ func TestSearchCacheAndLimits(t *testing.T) {
 	f := &fakeFetcher{pages: map[string]string{searchURL: fixture(t)}}
 	s := discover.New(f, []discover.Site{discover.Ichkoche()}, func() time.Time { return now })
 	ctx := t.Context()
-	ich := []string{"ichkoche.at"}
+	ich := []discover.Site{discover.Ichkoche()}
 
 	// Short queries are not searched.
 	for _, q := range []string{"", "   ", "kn", " k  "} {
@@ -346,19 +342,28 @@ func TestSearchCacheAndLimits(t *testing.T) {
 	}
 }
 
+// siteList is a household's list of sites.
+func siteList(sites ...discover.Site) discover.List {
+	var l discover.List
+	for _, st := range sites {
+		l.Sites = append(l.Sites, discover.SiteSetting{Site: st})
+	}
+	return l
+}
+
 func TestPhoto(t *testing.T) {
 	photo, other := "https://assets.ichkoche.at/image/1/101.jpg", "https://img.b.test/1.jpg"
 	f := &fakeFetcher{pages: map[string]string{photo: "jpeg", other: "other"}}
-	s := discover.New(f, []discover.Site{discover.Ichkoche(), listSite{"b.test", "b.test"}}, nil)
+	s, l := discover.New(f, nil, nil), siteList(discover.Ichkoche(), listSite{"b.test", "b.test"})
 	for u, want := range map[string]string{photo: "jpeg", other: "other"} {
-		if res, err := s.Photo(t.Context(), u); err != nil || string(res.Body) != want {
+		if res, err := s.Photo(t.Context(), l, u); err != nil || string(res.Body) != want {
 			t.Errorf("photo %s: %v", u, err)
 		}
 	}
 	// Not even another port of a photo host is fetched.
 	for _, u := range []string{"https://www.ichkoche.at/x.jpg", "https://b.test/x.jpg", "https://evil.example/x.jpg", "file:///etc/passwd", "://",
 		"https://assets.ichkoche.at:8080/image/1/101.jpg", "http://img.b.test:22/1.jpg"} {
-		if _, err := s.Photo(t.Context(), u); !errors.Is(err, discover.ErrPhotoHost) {
+		if _, err := s.Photo(t.Context(), l, u); !errors.Is(err, discover.ErrPhotoHost) {
 			t.Errorf("%s: %v, want ErrPhotoHost", u, err)
 		}
 	}
@@ -375,7 +380,7 @@ func TestPhoto(t *testing.T) {
 }
 
 func TestRecipeURL(t *testing.T) {
-	s := discover.New(&fakeFetcher{}, []discover.Site{discover.Ichkoche(), listSite{"b.test", "b.test"}}, nil)
+	s := siteList(discover.Ichkoche(), listSite{"b.test", "b.test"})
 	for raw, want := range map[string][2]string{
 		"https://www.ichkoche.at/semmelknoedel-rezept-101":            {"https://www.ichkoche.at/semmelknoedel-rezept-101", "ichkoche.at"},
 		"http://www.ichkoche.at/semmelknoedel-rezept-101?ref=x#steps": {"https://www.ichkoche.at/semmelknoedel-rezept-101", "ichkoche.at"},

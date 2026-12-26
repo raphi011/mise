@@ -173,13 +173,30 @@ func serve(ctx context.Context, cfg config.Config, db *store.DB, log *slog.Logge
 	log.Info("shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		return fmt.Errorf("shutdown: %w", err)
+	return finish(srv.Shutdown(shutdownCtx), server.Wait, imports, 10*time.Second)
+}
+
+// finish waits for the work that goes on outside requests once the HTTP
+// server has shut down: reset emails go out after their response, and
+// running imports and assistant answers record that they were interrupted.
+// When requests were still running (err), it waits no longer than grace.
+func finish(err error, wait func(), imports <-chan error, grace time.Duration) error {
+	if err == nil {
+		wait()
+		return <-imports
 	}
-	// Reset emails go out after their response; let them finish, and let
-	// running imports record that they were interrupted.
-	server.Wait()
-	return <-imports
+	err = fmt.Errorf("shutdown: %w", err)
+	done := make(chan error, 1)
+	go func() {
+		wait()
+		done <- <-imports
+	}()
+	select {
+	case importErr := <-done:
+		return errors.Join(err, importErr)
+	case <-time.After(grace):
+		return err
+	}
 }
 
 func newLogger(cfg config.Config, w io.Writer) *slog.Logger {

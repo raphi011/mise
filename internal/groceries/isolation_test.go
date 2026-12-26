@@ -126,6 +126,16 @@ func TestHouseholdIsolation(t *testing.T) {
 				}
 			}
 
+			if items, err := s.Items(ctx, sc, 50); err != nil || len(items) != 4 {
+				t.Errorf("Items: %d items, %v", len(items), err)
+			} else {
+				for _, it := range items {
+					if it.ID == other.open.ItemID || it.ID == other.inCart.ItemID {
+						t.Errorf("Items returned the other household's %s", it.Name)
+					}
+				}
+			}
+
 			if byID, err := s.ItemsByID(ctx, sc, []uuid.UUID{other.open.ItemID, other.inCart.ItemID}); err != nil || len(byID) != 0 {
 				t.Errorf("ItemsByID returned the other household's items: %v, %v", byID, err)
 			}
@@ -178,6 +188,13 @@ func TestHouseholdIsolation(t *testing.T) {
 			_, err = s.RestoreCart(ctx, sc, other.list.ID, other.cleared.At)
 			notFound("RestoreCart(other)", err)
 			notFound("UpdateEntry(other)", s.UpdateEntry(ctx, sc, other.open.ID, EntryUpdate{Name: "x", ListID: other.list.ID}))
+			note := "x"
+			notFound("PatchEntry(other)", s.PatchEntry(ctx, sc, other.open.ID, EntryPatch{Note: &note}))
+			notFound("PatchEntry(to other list)", s.PatchEntry(ctx, sc, own.open.ID, EntryPatch{ListID: &other.list.ID}))
+			_, _, err = s.PreviewPatch(ctx, sc, other.open.ID, EntryPatch{Note: &note})
+			notFound("PreviewPatch(other)", err)
+			_, _, err = s.PreviewPatch(ctx, sc, own.open.ID, EntryPatch{ListID: &other.list.ID})
+			notFound("PreviewPatch(to other list)", err)
 			notFound("UpdateEntry(to other list)", s.UpdateEntry(ctx, sc, own.open.ID, EntryUpdate{Name: "Lemons", ListID: other.list.ID}))
 			otherCat := other.cat.ID
 			if err := s.UpdateEntry(ctx, sc, own.open.ID, EntryUpdate{Name: "Lemons", ListID: own.list.ID, CategoryID: &otherCat}); !isField(err, "category") {

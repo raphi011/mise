@@ -1,7 +1,9 @@
 // Package discover searches recipe sites through their own search, so
-// recipes can be found and imported without leaving mise. Each supported
-// site is a Site that knows its search address and how to read its result
-// page; a Service searches all of them at once and merges their hits.
+// recipes can be found and imported without leaving mise. Each site is a
+// Site that knows its search address and how to read its result page. The
+// built-in ones have their own readers; households add others, whose search
+// is found and read by general rules, and keep a List of the sites they
+// search. A Service searches sites at once and merges their hits.
 // Importing a hit is an ordinary link import.
 package discover
 
@@ -10,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -45,9 +46,20 @@ const (
 // A failed search is cached for a shorter time, so a site that is down is
 // not asked again on every re-render.
 const (
-	cacheTTL  = 10 * time.Minute
-	failTTL   = time.Minute
-	cacheSize = 200
+	cacheTTL = 10 * time.Minute
+	failTTL  = time.Minute
+	// The cache holds the largest search there is, every page of all the
+	// sites a household can have, unless its pages are unusually big.
+	cacheSize  = 2000
+	cacheBytes = 32 << 20
+)
+
+// Limits on what is kept of a result page, whatever the site sends.
+const (
+	maxHits     = 50
+	maxHitTitle = 200
+	maxHitURL   = 1000
+	maxHitMeta  = 100
 )
 
 // Site is a recipe site whose own search mise uses.
@@ -55,7 +67,8 @@ type Site interface {
 	// Name is the site's name as people know it ("ichkoche.at"). It also
 	// keys the site in households' settings, so it must not change.
 	Name() string
-	// Language is the language the site's recipes are written in.
+	// Language is the language the site's recipes are written in, or
+	// language.Und when an added site does not say.
 	Language() language.Tag
 	// SearchURL is the result page for q, page counting from 1, and what
 	// it is (a page or JSON).
@@ -120,48 +133,47 @@ type Fetcher interface {
 	FetchOnHost(ctx context.Context, rawURL, host string, kind ai.Kind) (ai.Fetched, error)
 }
 
-// Service searches a set of sites.
+// Service keeps households' lists of sites and searches them.
 type Service struct {
 	fetcher Fetcher
-	sites   []Site
+	builtin []Site
 	now     func() time.Time
 
 	mu    sync.Mutex
 	cache map[cacheKey]cached
+	// size is about how many bytes the cached pages take.
+	size int
 }
 
-type cacheKey struct {
-	site string
-	q    string
-	page int
+// cacheKey is a result page's address, which holds the query and page;
+// households may have added one site with different searches. photoHosts
+// are an added site's: the page is read with them, and they too differ
+// between households.
+type cacheKey struct{ site, url, photoHosts string }
+
+func keyOf(site Site, q string, page int) cacheKey {
+	addr, _ := site.SearchURL(strings.ToLower(q), page)
+	key := cacheKey{site: site.Name(), url: addr}
+	if a, ok := site.(addedSite); ok {
+		key.photoHosts = strings.Join(a.photoHosts, " ")
+	}
+	return key
 }
 
 type cached struct {
 	page   ResultPage
 	failed bool
 	at     time.Time
+	size   int
 }
 
-// New returns a Service searching sites, in that order. now defaults to
-// time.Now.
-func New(f Fetcher, sites []Site, now func() time.Time) *Service {
+// New returns a Service whose households start with the builtin sites, in
+// that order. now defaults to time.Now.
+func New(f Fetcher, builtin []Site, now func() time.Time) *Service {
 	if now == nil {
 		now = time.Now
 	}
-	return &Service{fetcher: f, sites: sites, now: now, cache: map[cacheKey]cached{}}
-}
-
-// Sites are the sites, in order.
-func (s *Service) Sites() []Site { return slices.Clone(s.sites) }
-
-// HasSite reports whether name is one of the searched sites.
-func (s *Service) HasSite(name string) bool {
-	for _, st := range s.sites {
-		if st.Name() == name {
-			return true
-		}
-	}
-	return false
+	return &Service{fetcher: f, builtin: builtin, now: now, cache: map[cacheKey]cached{}}
 }
 
 // Query trims q and cuts it to MaxQuery characters.
@@ -181,14 +193,12 @@ func Searchable(q string) bool { return utf8.RuneCountInString(Query(q)) >= MinQ
 func Pages(n int) int { return min(max(n, 1), MaxPages) }
 
 // Search returns the first pages result pages for q (normalised with Query
-// and Pages) from the named sites, merged. The sites are searched at once;
-// each page's hits are interleaved in site order, so no site's hits bury
-// another's. A site that fails is named in Unavailable. Unknown names are
-// ignored; a query that is not Searchable, or no known site, has no
-// results and fetches nothing.
-func (s *Service) Search(ctx context.Context, q string, names []string, pages int) Results {
+// and Pages) from sites, merged. The sites are searched at once; each page's
+// hits are interleaved in site order, so no site's hits bury another's. A
+// site that fails is named in Unavailable. A query that is not Searchable,
+// or no site, has no results and fetches nothing.
+func (s *Service) Search(ctx context.Context, q string, sites []Site, pages int) Results {
 	q, pages = Query(q), Pages(pages)
-	sites := s.searched(names)
 	if !Searchable(q) || len(sites) == 0 {
 		return Results{}
 	}
@@ -201,30 +211,19 @@ func (s *Service) Search(ctx context.Context, q string, names []string, pages in
 	return merge(sites, walks, pages)
 }
 
-// Cached reports whether Search(q, names, pages) would be answered from
+// Cached reports whether Search(q, sites, pages) would be answered from
 // the cache alone, without fetching anything.
-func (s *Service) Cached(q string, names []string, pages int) bool {
+func (s *Service) Cached(q string, sites []Site, pages int) bool {
 	q, pages = Query(q), Pages(pages)
 	if !Searchable(q) {
 		return true
 	}
-	for _, st := range s.searched(names) {
+	for _, st := range sites {
 		if _, complete := s.walk(context.Background(), st, q, pages, false); !complete {
 			return false
 		}
 	}
 	return true
-}
-
-// searched are the named sites, in site order.
-func (s *Service) searched(names []string) []Site {
-	var out []Site
-	for _, st := range s.sites {
-		if slices.Contains(names, st.Name()) {
-			out = append(out, st)
-		}
-	}
-	return out
 }
 
 // walk is one site's part of a search.
@@ -240,14 +239,14 @@ type walk struct {
 // complete reports whether the cache held every page needed.
 func (s *Service) walk(ctx context.Context, site Site, q string, pages int, fetch bool) (w walk, complete bool) {
 	for p := 1; p <= pages; p++ {
-		key := cacheKey{site.Name(), strings.ToLower(q), p}
+		key := keyOf(site, q, p)
 		c, ok := s.cached(key)
 		if !ok {
 			if !fetch {
 				return w, false
 			}
 			var err error
-			c, err = s.fetch(ctx, site, key, q)
+			c, err = s.fetch(ctx, site, key, q, p)
 			if err != nil {
 				w.err = fmt.Errorf("%s: %w", site.Name(), err)
 			}
@@ -268,8 +267,8 @@ func (s *Service) walk(ctx context.Context, site Site, q string, pages int, fetc
 // fetch reads one result page from site and caches it, or caches that it
 // failed. A failure because ctx ended (the viewer moved on) is not the
 // site's, and is not cached.
-func (s *Service) fetch(ctx context.Context, site Site, key cacheKey, q string) (cached, error) {
-	page, err := s.read(ctx, site, q, key.page)
+func (s *Service) fetch(ctx context.Context, site Site, key cacheKey, q string, p int) (cached, error) {
+	page, err := s.read(ctx, site, q, p)
 	if err != nil {
 		if ctx.Err() == nil {
 			s.store(key, cached{failed: true})
@@ -294,7 +293,30 @@ func (s *Service) read(ctx context.Context, site Site, q string, page int) (Resu
 	if err != nil {
 		return ResultPage{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
+	res.Hits = bound(res.Hits)
 	return res, nil
+}
+
+// bound cuts hits to the limits on what is kept. The texts are copied, as
+// they may be parts of the whole page.
+func bound(hits []Hit) []Hit {
+	var out []Hit
+	for _, h := range hits {
+		if len(out) == maxHits {
+			break
+		}
+		if len(h.URL) > maxHitURL {
+			continue
+		}
+		if len(h.Photo) > maxHitURL {
+			h.Photo = ""
+		}
+		h.URL, h.Photo = strings.Clone(h.URL), strings.Clone(h.Photo)
+		h.Title, h.Snippet = strings.Clone(clip(h.Title, maxHitTitle)), strings.Clone(clip(h.Snippet, maxSnippet))
+		h.Level = strings.Clone(clip(h.Level, maxHitMeta))
+		out = append(out, h)
+	}
+	return out
 }
 
 // merge interleaves the sites' hits page by page, dropping repeats.
@@ -335,53 +357,11 @@ func merge(sites []Site, walks []walk, pages int) Results {
 	return res
 }
 
-// site is the site rawURL is on, judged by match; ok is false for
-// anything but an http(s) address one of the sites accepts.
-func (s *Service) site(rawURL string, match func(Site, *url.URL) bool) (Site, *url.URL, bool) {
-	u, err := url.Parse(rawURL)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") {
-		return nil, nil, false
-	}
-	for _, st := range s.sites {
-		if match(st, u) {
-			return st, u, true
-		}
-	}
-	return nil, nil, false
-}
-
-// RecipeURL reports whether rawURL is a recipe page of one of the sites,
-// and returns it in the form search results use, with the site's name.
-// Only such pages are previewed, so the preview cannot fetch arbitrary
-// pages.
-func (s *Service) RecipeURL(rawURL string) (link, site string, ok bool) {
-	st, u, ok := s.site(rawURL, func(st Site, u *url.URL) bool {
-		_, ok := st.RecipeURL(u)
-		return ok
-	})
-	if !ok {
-		return "", "", false
-	}
-	link, _ = st.RecipeURL(u)
-	return link, st.Name(), true
-}
-
-// IsPhoto reports whether rawURL is on one of the sites' photo hosts, the
-// only photos Photo serves.
-func (s *Service) IsPhoto(rawURL string) bool {
-	_, _, ok := s.photo(rawURL)
-	return ok
-}
-
-func (s *Service) photo(rawURL string) (Site, *url.URL, bool) {
-	return s.site(rawURL, func(st Site, u *url.URL) bool { return st.PhotoHost(u.Host) })
-}
-
-// Photo fetches a result or recipe photo, which must be on one of the
-// sites' photo hosts, redirects included.
-func (s *Service) Photo(ctx context.Context, rawURL string) (ai.Fetched, error) {
-	_, u, ok := s.photo(rawURL)
-	if !ok {
+// Photo fetches a result or recipe photo, which must be on a photo host of
+// a site on l, redirects included.
+func (s *Service) Photo(ctx context.Context, l List, rawURL string) (ai.Fetched, error) {
+	u, ok := httpURL(rawURL)
+	if !ok || !l.IsPhoto(rawURL) {
 		return ai.Fetched{}, ErrPhotoHost
 	}
 	return s.fetcher.FetchOnHost(ctx, rawURL, u.Hostname(), ai.KindImage)
@@ -404,28 +384,41 @@ func (c cached) ttl() time.Duration {
 	return cacheTTL
 }
 
-// store caches c, dropping expired entries and then the oldest when the
-// cache is full.
+// store caches c, dropping expired entries and then the oldest while the
+// cache is over its limits.
 func (s *Service) store(key cacheKey, c cached) {
+	c.size = 200 + len(key.site) + len(key.url) + len(key.photoHosts)
+	for _, h := range c.page.Hits {
+		c.size += 150 + len(h.URL) + len(h.Title) + len(h.Photo) + len(h.Snippet) + len(h.Level)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := s.now()
-	if len(s.cache) >= cacheSize {
+	c.at = s.now()
+	s.drop(key)
+	full := func() bool { return len(s.cache) >= cacheSize || s.size+c.size > cacheBytes }
+	if full() {
+		for k, e := range s.cache {
+			if c.at.Sub(e.at) > e.ttl() {
+				s.drop(k)
+			}
+		}
+	}
+	for full() && len(s.cache) > 0 {
 		var oldest cacheKey
 		var oldestAt time.Time
 		for k, e := range s.cache {
-			if now.Sub(e.at) > e.ttl() {
-				delete(s.cache, k)
-				continue
-			}
 			if oldestAt.IsZero() || e.at.Before(oldestAt) {
 				oldest, oldestAt = k, e.at
 			}
 		}
-		if len(s.cache) >= cacheSize {
-			delete(s.cache, oldest)
-		}
+		s.drop(oldest)
 	}
-	c.at = now
 	s.cache[key] = c
+	s.size += c.size
+}
+
+// drop removes key's entry, if any. s.mu must be held.
+func (s *Service) drop(key cacheKey) {
+	s.size -= s.cache[key].size
+	delete(s.cache, key)
 }

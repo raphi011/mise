@@ -18,7 +18,20 @@ templ RecipeEdit(p Page, v RecipeEditView) {
 			novalidate
 			data-signals="{newing: ''}"
 		>
-			@formAlert(v.Form)
+			if v.Changed != "" {
+				<div class="alert editor-conflict" role="alert">
+					<p class="editor-conflict__text">{ i18n.T(ctx, "recipes.edit.changed") }</p>
+					<div class="editor-conflict__actions">
+						<a class="btn btn--secondary btn--small" href={ templ.SafeURL(v.Action()) }>{ i18n.T(ctx, "recipes.edit.changedLoad") }</a>
+						<button type="submit" name="action" value={ "overwrite:" + v.Changed } class="btn btn--danger btn--small">{ i18n.T(ctx, "recipes.edit.changedOverwrite") }</button>
+					</div>
+				</div>
+			} else {
+				@formAlert(v.Form)
+			}
+			if v.ID != "" {
+				<input type="hidden" name="updated_at" value={ v.Form.Value("updated_at") }/>
+			}
 			if v.ImportCard != "" {
 				<a class="import-card" href="/recipes/import">
 					<span class="import-card__icon" aria-hidden="true">

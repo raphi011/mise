@@ -5,7 +5,8 @@ Self-hosted recipes, meal plan and shared shopping lists for your household. One
 ## Features
 
 - **Recipes.** Photos, tags, favourites, search by name or ingredient, "goes well with" links, a bin with undo, public read-only links you can turn off again. Scale servings on the page; amounts show in each viewer's units (metric or US).
-- **Import.** From a link (schema.org recipes import without any model) or pasted text. An optional AI model, off by default, handles pages without structured data: Anthropic, any OpenAI-compatible API, or a local Ollama.
+- **Import.** From a link (schema.org recipes import without any model), a search of recipe sites you choose, or pasted text. An optional AI model, off by default, handles pages without structured data: Anthropic, any OpenAI-compatible API, or a local Ollama.
+- **Assistant.** Chat with the AI model next to any page (not in cook mode), if an admin turns it on: ask about a recipe, change or add recipes, plan meals, fill the list. Point at recipes, lists and the plan with `@`; it asks before it overwrites or deletes ([setup](docs/operations.md#ai-assistant)).
 - **Meal plan.** A week and a month view, drag meals between days, suggestions for recipes you have not cooked in a while.
 - **Shopping lists.** Add a meal's ingredients to a list in one tap, or type "2 lemons". Lists update live on every device, so two people can shop from one.
 - **Cook mode.** Full-screen steps with ingredient amounts inline and step timers; the screen stays on.

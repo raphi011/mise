@@ -110,7 +110,11 @@ type Input struct {
 	// KeepPhoto makes Update leave the photo as it is and ignore Photo,
 	// for writers that manage the photo on its own (SetPhoto).
 	KeepPhoto bool
-	Tags      []string
+	// IfUpdatedAt, when set, makes Update fail with ErrChanged unless the
+	// recipe's UpdatedAt is still this, for writers that show what they
+	// will change before they change it.
+	IfUpdatedAt *time.Time
+	Tags        []string
 	// Links are the recipes that go well with this one. The link goes both
 	// ways; IDs that are not live recipes of the household are ignored.
 	Links       []uuid.UUID
@@ -292,11 +296,19 @@ func (in *Input) clean() error {
 // it, so a form can show every problem at once. Ingredients that pick an
 // item by ID are checked only when saved.
 func Validate(in Input) error {
+	_, err := Clean(in)
+	return err
+}
+
+// Clean returns in as it would be saved, and what is wrong with it like
+// Validate.
+func Clean(in Input) (Input, error) {
 	in.Tags = slices.Clone(in.Tags)
 	in.Links = slices.Clone(in.Links)
 	in.Ingredients = slices.Clone(in.Ingredients)
 	in.Steps = slices.Clone(in.Steps)
-	return in.clean()
+	err := in.clean()
+	return in, err
 }
 
 // Create adds a recipe written by the member by and returns its ID.
@@ -426,11 +438,15 @@ func (s *Service) update(ctx context.Context, q store.Querier, sc store.Scoped, 
 	hh := sc.HouseholdID()
 	now := s.clock()
 	var old struct {
-		Name string
-		Slug string
+		Name      string
+		Slug      string
+		UpdatedAt store.Time
 	}
-	if err := q.Get(ctx, &old, `SELECT name, slug FROM recipes WHERE household_id = ? AND id = ?`, hh, id); err != nil {
+	if err := q.Get(ctx, &old, `SELECT name, slug, updated_at FROM recipes WHERE household_id = ? AND id = ?`, hh, id); err != nil {
 		return false, nil, err
+	}
+	if in.IfUpdatedAt != nil && !old.UpdatedAt.Equal(store.T(*in.IfUpdatedAt).Time) {
+		return false, nil, ErrChanged
 	}
 	slug := old.Slug
 	if in.Name != old.Name {

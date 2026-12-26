@@ -267,6 +267,20 @@ func (s *Service) SearchItems(ctx context.Context, sc store.Scoped, name string,
 	return out, nil
 }
 
+// Items returns up to limit of the household's items, by name.
+func (s *Service) Items(ctx context.Context, sc store.Scoped, limit int) ([]Item, error) {
+	var rows []itemRow
+	err := sc.Read().Select(ctx, &rows, itemSelect+` ORDER BY i.name_key LIMIT ?`, sc.HouseholdID(), limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Item, len(rows))
+	for i, r := range rows {
+		out[i] = r.item()
+	}
+	return out, nil
+}
+
 // ItemsByID returns the household's items among ids, by ID. IDs of other
 // households' items are left out.
 func (s *Service) ItemsByID(ctx context.Context, sc store.Scoped, ids []uuid.UUID) (map[uuid.UUID]Item, error) {

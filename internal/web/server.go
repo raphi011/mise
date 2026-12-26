@@ -13,8 +13,10 @@ import (
 	"time"
 
 	"github.com/a-h/templ"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/raphi011/mise/internal/ai"
+	"github.com/raphi011/mise/internal/assistant"
 	"github.com/raphi011/mise/internal/auth"
 	"github.com/raphi011/mise/internal/config"
 	"github.com/raphi011/mise/internal/discover"
@@ -88,7 +90,10 @@ type Server struct {
 	aiConfig ai.Config
 	// discover searches the recipe sites; tests rebuild it with fake ones.
 	discover *discover.Service
-	images   *images.Store
+	// assistant answers chat messages; mcpSchemas caches the tools' schemas.
+	assistant  *assistant.Service
+	mcpSchemas *mcp.SchemaCache
+	images     *images.Store
 	// fetcher downloads from the public internet only: import pages and
 	// photos, and photos agents name by URL. Tests swap it.
 	fetcher *ai.Fetcher
@@ -107,6 +112,7 @@ type Server struct {
 	resetAddrLimit   *auth.Limiter
 	resetSubmitLimit *auth.Limiter
 	registerLimit    *auth.Limiter
+	assistantLimit   *auth.Limiter
 
 	// mailer sends invite and reset emails; nil without SMTP.
 	mailer mail.Mailer
@@ -139,6 +145,8 @@ func New(cfg config.Config, db *store.DB, log *slog.Logger) (*Server, error) {
 		resetAddrLimit:   auth.NewLimiter(resetAddrBurst, resetAddrInterval, limiterMaxKeys, nil),
 		resetSubmitLimit: auth.NewLimiter(resetSubmitBurst, resetSubmitInterval, limiterMaxKeys, nil),
 		registerLimit:    auth.NewLimiter(registerBurst, registerInterval, limiterMaxKeys, nil),
+		assistantLimit:   auth.NewLimiter(assistantBurst, assistantInterval, limiterMaxKeys, nil),
+		mcpSchemas:       mcp.NewSchemaCache(),
 	}
 	// OAuth clients and MCP requests authenticate with PKCE or a bearer
 	// token, never a cookie, and browser-based clients call them from
@@ -182,6 +190,7 @@ func New(cfg config.Config, db *store.DB, log *slog.Logger) (*Server, error) {
 	s.ai = ai.New(s.aiConfig)
 	s.discover = discover.New(s.fetcher, discover.Sites(), s.now)
 	s.auth = auth.New(db, auth.Config{Log: log, SecureCookie: s.secureCookie, OnSetup: s.seedHousehold})
+	s.assistant = s.newAssistant()
 	if cfg.BaseURL != nil {
 		if err := s.setBaseURL(cfg.BaseURL); err != nil {
 			return nil, err
@@ -206,10 +215,14 @@ func (s *Server) now() time.Time {
 // RunImports runs recipe import jobs until ctx ends.
 func (s *Server) RunImports(ctx context.Context) error { return s.ai.Run(ctx) }
 
-// Wait blocks until background work (reset emails, the provider discovery
+// Wait stops the assistant's runs, which record that they were interrupted,
+// and blocks until background work (reset emails, the provider discovery
 // LoadSettings starts) is done. Call it after the HTTP server has shut
 // down and the context given to LoadSettings has ended.
-func (s *Server) Wait() { s.bg.Wait() }
+func (s *Server) Wait() {
+	s.assistant.Close()
+	s.bg.Wait()
+}
 
 // Images returns the image store, for the sweep of unreferenced images.
 func (s *Server) Images() *images.Store { return s.images }
@@ -485,6 +498,13 @@ func (s *Server) routes(r *router) {
 	r.read("/items/{id}/nutrition", s.user(s.nutritionPage))
 	r.write(http.MethodPost, "/items/{id}/nutrition", s.user(s.saveNutrition))
 	r.write(http.MethodPost, "/items/{id}/nutrition/clear", s.user(s.clearNutrition))
+	r.read(ui.AssistantPath, s.user(s.assistantPage))
+	r.read(ui.AssistantPath+"/refs", s.user(s.assistantRefs))
+	r.write(http.MethodPost, ui.AssistantPath+"/messages", s.user(s.assistantSend))
+	r.write(http.MethodPost, ui.AssistantPath+"/stop", s.user(s.assistantStop))
+	r.write(http.MethodPost, ui.AssistantPath+"/clear", s.user(s.assistantClear))
+	r.write(http.MethodPost, ui.AssistantPath+"/turns/{id}/confirm", s.user(s.assistantConfirm))
+	r.write(http.MethodPost, ui.AssistantPath+"/turns/{id}/dismiss", s.user(s.assistantDismiss))
 	r.read("/live", s.user(s.liveStream))
 	r.read(ui.OfflinePath, s.user(storable(s.offlinePage)))
 	r.read(ui.OfflinePath+"/index", s.user(s.offlineIndex))
@@ -528,6 +548,10 @@ func (s *Server) routes(r *router) {
 	r.write(http.MethodPost, "/settings/tags/{id}/delete", s.user(s.deleteTag))
 	r.read(householdSettingsPath, s.admin(s.householdSettingsPage))
 	r.write(http.MethodPost, householdSettingsPath, s.admin(s.saveHouseholdSettings))
+	r.read(ui.RecipeSitesPath, s.admin(s.recipeSitesPage))
+	r.write(http.MethodPost, ui.RecipeSitesPath, s.admin(s.saveRecipeSites))
+	r.write(http.MethodPost, ui.RecipeSitesPath+"/add", s.admin(s.addRecipeSite))
+	r.write(http.MethodPost, ui.RecipeSitesPath+"/remove", s.admin(s.removeRecipeSite))
 	r.read("/settings/ai", s.admin(s.aiSettingsPage))
 	r.write(http.MethodPost, "/settings/ai", s.admin(s.saveAISettings))
 	r.write(http.MethodPost, "/settings/ai/test", s.admin(s.testAISettings))
@@ -578,6 +602,11 @@ func (s *Server) page(r *http.Request, title string, nav ui.NavItem) ui.Page {
 		p.Households = s.switcher(r, id)
 		if id.Theme != "system" {
 			p.Theme = id.Theme
+		}
+		// Only whether it is on: this is part of every offline copy's
+		// version. What a page is about is for its handler to add.
+		if s.assistantOn(r.Context()) {
+			p.Assistant = &ui.AssistantWidget{}
 		}
 	}
 	return p

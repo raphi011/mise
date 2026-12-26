@@ -257,6 +257,7 @@ func storetestEach(t *testing.T, fn func(t *testing.T, e, other *importEnv, base
 			"/tofu":  `<html><body><p>Sticky tofu teaser. <a href="/print">Print</a></p></body></html>`,
 			"/print": `<html><head><title>Print view</title></head><body><p>400 g firm tofu</p></body></html>`,
 			"/big":   `<html><body><p>` + strings.Repeat("é", 40<<10) + `</p></body></html>`,
+			"/photo": `<html><body><img src="//cdn.example/print.jpg"></body></html>`,
 		})
 		e := newImportEnv(t, db, "home", f)
 		other := newImportEnv(t, db, "other", f)

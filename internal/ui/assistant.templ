@@ -1,0 +1,571 @@
+package ui
+
+import "github.com/raphi011/mise/internal/i18n"
+
+// assistantStream opens the conversation's live stream. assistant.js adds
+// it when the panel opens and removes it, which ends the stream, when
+// nobody needs it.
+templ assistantStream() {
+	<template data-assistant-stream>
+		<div hidden data-init={ "@get('/live?page=assistant', {filterSignals: {include: /^$/}, retryMaxCount: 1000, requestCancellation: 'cleanup'})" }></div>
+	</template>
+}
+
+// assistantTexts are the words assistant.js puts together.
+func assistantTexts(t func(i18n.Key) string) templ.Attributes {
+	return templ.Attributes{
+		"data-working-text": t("assistant.working"),
+		"data-stopped-text": t("assistant.stopped"),
+		"data-failed-text":  t("assistant.error.send"),
+		"data-retry-text":   t("assistant.error.retrying"),
+		"data-found-text":   t("assistant.refs.found"),
+		"data-none-text":    t("assistant.refs.none"),
+		"data-remove-text":  t("assistant.refs.remove"),
+		"data-new-text":     t("assistant.newAnswer"),
+	}
+}
+
+func currentAttrs(ref *RefView) templ.Attributes {
+	if ref == nil {
+		return nil
+	}
+	return templ.Attributes{"data-current": ref.Value()}
+}
+
+// AssistantDock is the floating button and the panel it opens. The button
+// is a link to the assistant's page; assistant.js opens the panel instead.
+// The panel's log is empty: pages are kept on devices, chats are not.
+templ AssistantDock(w AssistantWidget) {
+	<aside
+		id="assistant"
+		class="assistant"
+		data-assistant="dock"
+		aria-label={ i18n.T(ctx, "assistant.title") }
+		{ currentAttrs(w.Current)... }
+		{ assistantTexts(func(k i18n.Key) string { return i18n.T(ctx, k) })... }
+	>
+		<a class="assistant__open" id="assistant-open" href={ templ.SafeURL(AssistantHref(w.Current)) } aria-label={ i18n.T(ctx, "assistant.open") } title={ i18n.T(ctx, "assistant.open") }>
+			@iconSparkle(24)
+			<span class="assistant__dot" aria-hidden="true"></span>
+		</a>
+		<section class="assistant__panel" id="assistant-panel" role="dialog" aria-labelledby="assistant-title" hidden>
+			<header class="assistant__head">
+				<h2 class="assistant__title" id="assistant-title">{ i18n.T(ctx, "assistant.title") }</h2>
+				@assistantNewChat()
+				<button type="button" class="icon-btn" data-assistant-close aria-label={ i18n.T(ctx, "assistant.close") }>
+					@iconMinimise()
+				</button>
+			</header>
+			<div class="assistant__scroll" data-assistant-scroll tabindex="0" role="region" aria-label={ i18n.T(ctx, "assistant.log") }>
+				@assistantEmpty(w.Current != nil && w.Current.Kind == RefKindRecipe)
+				<div id="assistant-log" class="assistant__log" role="log" aria-live="off" data-loading></div>
+			</div>
+			@assistantComposer(AssistantPageView{})
+		</section>
+		@assistantStream()
+	</aside>
+}
+
+templ assistantNewChat() {
+	<form class="inline-form" method="post" action="/assistant/clear" data-assistant-clear data-on:submit={ postForm("/assistant/clear") }>
+		<button type="submit" class="btn btn--ghost btn--small assistant__new">{ i18n.T(ctx, "assistant.new") }</button>
+	</form>
+}
+
+// assistantEmpty is what an empty conversation shows.
+templ assistantEmpty(recipe bool) {
+	<div class="assistant__empty">
+		<span class="assistant__empty-icon" aria-hidden="true">
+			@iconSparkle(22)
+		</span>
+		<p class="assistant__lead">{ i18n.T(ctx, "assistant.empty.lead") }</p>
+		<ul class="assistant__ideas" role="list" data-assistant-ideas hidden>
+			if recipe {
+				@assistantIdea("assistant.idea.swap")
+				@assistantIdea("assistant.idea.buy")
+				@assistantIdea("assistant.idea.plan")
+			} else {
+				@assistantIdea("assistant.idea.week")
+				@assistantIdea("assistant.idea.quick")
+				@assistantIdea("assistant.idea.list")
+			}
+		</ul>
+		<p class="fine-print">{ i18n.T(ctx, "assistant.empty.note") }</p>
+	</div>
+}
+
+templ assistantIdea(key i18n.Key) {
+	<li><button type="button" class="chip assistant__idea" data-assistant-idea>{ i18n.T(ctx, key) }</button></li>
+}
+
+// AssistantNote is the message under the text field. sent is the id of the
+// message the server took, which tells assistant.js to clear the field.
+templ AssistantNote(msg, sent string) {
+	<p
+		id="assistant-note"
+		class="assistant__note"
+		role="alert"
+		if sent != "" {
+			data-sent={ sent }
+		}
+	>
+		if msg != "" {
+			{ msg }
+		}
+	</p>
+}
+
+// assistantComposer is the message form. It is never patched, so typing
+// goes on while an answer comes in. v.Refs are boxes for use without
+// JavaScript, which replaces them with chips.
+templ assistantComposer(v AssistantPageView) {
+	{{ f := v.Form }}
+	<div class="assistant__composer">
+		<div class="suggest assistant__suggest" id="assistant-suggest" hidden>
+			<ul class="suggest__options" id="assistant-options" role="listbox" aria-label={ i18n.T(ctx, "assistant.refs.label") }></ul>
+		</div>
+		<form id="assistant-form" method="post" action="/assistant/messages" data-on:submit={ assistantPost } novalidate>
+			<input type="hidden" name="id" value={ f.Value("id") }/>
+			if v.Current != nil {
+				<input type="hidden" name="current" value={ v.Current.Value() }/>
+			}
+			<ul class="assistant__refs" data-assistant-refs aria-label={ i18n.T(ctx, "assistant.refs.current") }>
+				for _, r := range v.Refs {
+					<li>
+						<label class="chip chip--check assistant__ref-box">
+							<input type="checkbox" name="ref" value={ r.Value() } checked/>
+							{ "@" + r.Label }
+						</label>
+					</li>
+				}
+			</ul>
+			<div class="assistant__field">
+				<button type="button" class="icon-btn assistant__at" data-assistant-at aria-label={ i18n.T(ctx, "assistant.refs.add") } title={ i18n.T(ctx, "assistant.refs.add") } hidden>
+					@iconAt()
+				</button>
+				<label class="visually-hidden" for="assistant-text">{ i18n.T(ctx, "assistant.message") }</label>
+				<textarea
+					id="assistant-text"
+					class="assistant__text"
+					name="text"
+					rows="1"
+					placeholder={ i18n.T(ctx, "assistant.placeholder") }
+					autocomplete="off"
+					aria-autocomplete="list"
+					aria-haspopup="listbox"
+					disabled?={ v.Waiting }
+					aria-controls="assistant-options"
+					aria-describedby="assistant-note"
+				>{ f.Value("text") }</textarea>
+				<button type="submit" class="assistant__send" data-assistant-send disabled?={ v.Waiting } aria-label={ i18n.T(ctx, "assistant.send") } title={ i18n.T(ctx, "assistant.send") }>
+					@iconSend()
+				</button>
+				<button type="submit" class="assistant__send assistant__stop" form="assistant-stop" aria-label={ i18n.T(ctx, "assistant.stop") } title={ i18n.T(ctx, "assistant.stop") }>
+					@iconStop()
+				</button>
+			</div>
+			@AssistantNote(f.Error("text")+f.Error("refs")+f.Alert, "")
+			if v.Refused {
+				<p class="assistant__back"><a href={ templ.SafeURL(AssistantPath) }>{ i18n.T(ctx, "assistant.back") }</a></p>
+			}
+		</form>
+		<form id="assistant-stop" class="inline-form" method="post" action="/assistant/stop" data-on:submit={ postForm("/assistant/stop") }></form>
+		<p class="visually-hidden" role="status" aria-live="polite" data-assistant-status></p>
+		<template data-assistant-signin>
+			<span>{ i18n.T(ctx, "assistant.error.signedOut") } <a href="/signin">{ i18n.T(ctx, "signin.submit") }</a></span>
+		</template>
+		<template data-assistant-chip>
+			<li class="ref-chip">
+				<input type="hidden" name="ref"/>
+				<span class="ref-chip__icon" aria-hidden="true"></span>
+				<span class="ref-chip__name"></span>
+				<button type="button" class="ref-chip__remove">
+					@iconRemove()
+				</button>
+			</li>
+		</template>
+		<template data-assistant-option>
+			<li role="option" class="suggest__option assistant__option">
+				<span class="tile tile--sm assistant__option-icon" aria-hidden="true"></span>
+				<span class="suggest__text">
+					<span class="suggest__name"></span>
+					<span class="suggest__detail"></span>
+				</span>
+			</li>
+		</template>
+		<template data-ref-icon="recipe">
+			@refIcon(RefKindRecipe)
+		</template>
+		<template data-ref-icon="list">
+			@refIcon(RefKindList)
+		</template>
+		<template data-ref-icon="plan">
+			@refIcon(RefKindPlan)
+		</template>
+	</div>
+}
+
+templ refIcon(kind string) {
+	switch kind {
+		case RefKindList:
+			@iconGroceries()
+		case RefKindPlan:
+			@iconPlan()
+		default:
+			@iconRecipes()
+	}
+}
+
+// AssistantPage is the assistant on a page of its own: what the button
+// leads to without JavaScript.
+templ AssistantPage(p Page, v AssistantPageView) {
+	@Layout(p) {
+		if v.Off {
+			<div class="card stack narrow">
+				<p class="lead">{ i18n.T(ctx, "assistant.off.body") }</p>
+				if v.Admin {
+					<a class="btn btn--primary" href="/settings/ai">{ i18n.T(ctx, "assistant.off.settings") }</a>
+				}
+			</div>
+		} else {
+			<div
+				id="assistant"
+				class="assistant assistant--page"
+				data-assistant="page"
+				{ currentAttrs(v.Current)... }
+				{ assistantTexts(func(k i18n.Key) string { return i18n.T(ctx, k) })... }
+			>
+				@assistantEmpty(v.Current != nil && v.Current.Kind == RefKindRecipe)
+				@AssistantLog(v.Log)
+				@assistantComposer(v)
+				@assistantStream()
+			</div>
+		}
+	}
+}
+
+// AssistantLog is the conversation. data-running names the turn being
+// answered.
+templ AssistantLog(v AssistantLogView) {
+	<div
+		id="assistant-log"
+		class="assistant__log"
+		role="log"
+		aria-live="off"
+		if v.Running != "" {
+			data-running={ v.Running }
+		}
+	>
+		for _, t := range v.Turns {
+			@AssistantTurn(t)
+		}
+	</div>
+}
+
+// AssistantTurn is one message and its answer, patched on its own while
+// the answer comes in.
+templ AssistantTurn(v AssistantTurnView) {
+	<article class="turn" id={ "turn-" + v.ID } data-turn>
+		<div class="turn__asked">
+			<h3 class="visually-hidden">{ i18n.T(ctx, "assistant.you") }</h3>
+			if len(v.Refs) > 0 {
+				<ul class="turn__refs" role="list">
+					for _, r := range v.Refs {
+						<li>
+							<a class="turn__ref" href={ templ.SafeURL(r.Href) }>
+								@refIcon(r.Kind)
+								<span>{ r.Label }</span>
+							</a>
+						</li>
+					}
+				</ul>
+			}
+			<p class="turn__text" data-turn-text>{ v.Text }</p>
+		</div>
+		<div class="turn__answer">
+			<h3 class="visually-hidden">{ i18n.T(ctx, "assistant.title") }</h3>
+			if len(v.Lookups) > 0 {
+				<details class="turn__lookups" data-preserve-attr="open">
+					<summary>
+						if len(v.Lookups) == 1 {
+							{ i18n.T(ctx, "assistant.lookups.one") }
+						} else {
+							{ i18n.T(ctx, "assistant.lookups", len(v.Lookups)) }
+						}
+						@chevron()
+					</summary>
+					@assistantSteps(v.Lookups)
+				</details>
+			}
+			if len(v.Steps) > 0 {
+				@assistantSteps(v.Steps)
+			}
+			if len(v.Reply) > 0 {
+				<div class="turn__reply" data-turn-reply>
+					for _, b := range v.Reply {
+						@replyBlock(b)
+					}
+				</div>
+			}
+			if v.Running {
+				<p class="turn__typing">
+					<span class="visually-hidden">{ i18n.T(ctx, "assistant.working") }</span>
+					<span aria-hidden="true"></span>
+					<span aria-hidden="true"></span>
+					<span aria-hidden="true"></span>
+				</p>
+			}
+			if v.Stopped {
+				<p class="turn__stopped">{ i18n.T(ctx, "assistant.stopped") }</p>
+			}
+			if v.Failure != nil {
+				<div class="turn__failure" data-turn-failure>
+					@iconAlert(18)
+					<div class="turn__failure-body">
+						<p>{ v.Failure.Text }</p>
+						if v.Failure.Detail != "" {
+							<details data-preserve-attr="open">
+								<summary>{ i18n.T(ctx, "import.failed.details") }</summary>
+								<p>{ v.Failure.Detail }</p>
+							</details>
+						}
+					</div>
+				</div>
+			}
+			if len(v.Actions) > 0 {
+				@assistantActions(v)
+			}
+		</div>
+	</article>
+}
+
+templ assistantSteps(steps []AssistantStep) {
+	<ul class="turn__steps" role="list">
+		for _, st := range steps {
+			<li class={ "turn-step", "turn-step--" + st.State }>
+				<span class="turn-step__mark" aria-hidden="true">
+					switch st.State {
+						case StepDone:
+							@iconCheck(12)
+						case StepFailed:
+							@iconAlert(12)
+						default:
+							<span class="import-step__dot"></span>
+					}
+				</span>
+				<span class="turn-step__text">
+					{ st.Text }
+					if st.Label != "" {
+						{ " " }
+						@maybeLink(st.Label, st.Href)
+					}
+					if st.Before != "" {
+						<span class="turn-step__before">{ i18n.T(ctx, "assistant.step.before", st.Before) }</span>
+					}
+					if st.State == StepFailed {
+						<span class="turn-step__failed">{ i18n.T(ctx, "assistant.step.failed") }</span>
+					}
+				</span>
+			</li>
+		}
+	</ul>
+}
+
+templ maybeLink(text, href string) {
+	if href != "" {
+		<a href={ templ.SafeURL(href) }>{ text }</a>
+	} else {
+		<span>{ text }</span>
+	}
+}
+
+templ replyBlock(b ReplyBlock) {
+	switch b.List {
+		case "ul":
+			<ul>
+				for _, l := range b.Lines {
+					<li>
+						@replyLine(l)
+					</li>
+				}
+			</ul>
+		case "ol":
+			<ol start={ itoa(b.Start) }>
+				for _, l := range b.Lines {
+					<li>
+						@replyLine(l)
+					</li>
+				}
+			</ol>
+		default:
+			<p>
+				for i, l := range b.Lines {
+					if i > 0 {
+						<br/>
+					}
+					@replyLine(l)
+				}
+			</p>
+	}
+}
+
+templ replyLine(spans []ReplySpan) {
+	for _, s := range spans {
+		if s.Bold {
+			<strong>
+				@replySpan(s)
+			</strong>
+		} else {
+			@replySpan(s)
+		}
+	}
+}
+
+templ replySpan(s ReplySpan) {
+	if s.Href != "" {
+		<a href={ templ.SafeURL(s.Href) }>{ s.Text }</a>
+	} else {
+		{ s.Text }
+	}
+}
+
+// assistantActions are the changes of a turn that wait for the member, or
+// what became of them. One click decides all of them.
+templ assistantActions(v AssistantTurnView) {
+	<section class={ "turn-actions", templ.KV("turn-actions--pending", v.Pending) } id={ "actions-" + v.ID } aria-labelledby={ "actions-title-" + v.ID } tabindex="-1">
+		<h4 class="turn-actions__title" id={ "actions-title-" + v.ID }>
+			if !v.Pending {
+				{ i18n.T(ctx, "assistant.actions.decided") }
+			} else if len(v.Actions) == 1 {
+				{ i18n.T(ctx, "assistant.actions.confirmOne") }
+			} else {
+				{ i18n.T(ctx, "assistant.actions.confirm", len(v.Actions)) }
+			}
+		</h4>
+		<ul class="turn-actions__list" role="list">
+			for _, a := range v.Actions {
+				<li class={ "turn-action", "turn-action--" + a.State }>
+					<p class="turn-action__head">
+						<span class="turn-action__what">
+							{ a.Title }
+							if a.Label != "" {
+								{ " " }
+								@maybeLink(a.Label, a.Href)
+							}
+						</span>
+						@actionState(a.State)
+					</p>
+					if a.Error != "" {
+						<p class="turn-action__error">{ a.Error }</p>
+					}
+					if a.Recipes > 0 && a.State != ActionDismissed {
+						<p class="turn-action__reach">
+							@iconAlert(16)
+							<span>{ plural(ctx, a.Recipes, "assistant.action.reachOne", "assistant.action.reach") }</span>
+						</p>
+					}
+					if len(a.Changes) > 0 && a.State != ActionDismissed {
+						<dl class="turn-changes">
+							for _, c := range a.Changes {
+								<div class="turn-change">
+									<dt>{ c.Label }</dt>
+									if len(c.Before) > 0 {
+										<dd class="turn-change__before">
+											<span class="visually-hidden">{ i18n.T(ctx, "assistant.change.before") }</span>
+											@changeText(c, c.Before)
+										</dd>
+									}
+									if len(c.After) > 0 {
+										<dd class="turn-change__after">
+											<span class="visually-hidden">{ i18n.T(ctx, "assistant.change.after") }</span>
+											@changeText(c, c.After)
+										</dd>
+									}
+								</div>
+							}
+						</dl>
+					}
+				</li>
+			}
+		</ul>
+		if v.Pending && v.Running {
+			<p class="muted turn-actions__wait">{ i18n.T(ctx, "assistant.actions.wait") }</p>
+		} else if v.Pending {
+			<div class="turn-actions__buttons">
+				<form class="inline-form" method="post" action={ templ.SafeURL("/assistant/turns/" + v.ID + "/confirm") } data-on:submit={ postForm("/assistant/turns/" + v.ID + "/confirm") } data-assistant-decide={ v.ID }>
+					@shownActions(v.Actions)
+					<button type="submit" class={ "btn", templ.KV("btn--primary", !v.Danger), templ.KV("btn--danger", v.Danger) }>{ i18n.T(ctx, "assistant.confirm") }</button>
+				</form>
+				<form class="inline-form" method="post" action={ templ.SafeURL("/assistant/turns/" + v.ID + "/dismiss") } data-on:submit={ postForm("/assistant/turns/" + v.ID + "/dismiss") } data-assistant-decide={ v.ID }>
+					@shownActions(v.Actions)
+					<button type="submit" class="btn btn--secondary">{ i18n.T(ctx, "assistant.dismiss") }</button>
+				</form>
+			</div>
+		}
+	</section>
+}
+
+// shownActions names the waiting actions the member sees: only those are
+// decided, not what replaced them since.
+templ shownActions(actions []AssistantAction) {
+	for _, a := range actions {
+		if a.State == ActionPending {
+			<input type="hidden" name="action" value={ a.ID }/>
+		}
+	}
+}
+
+templ actionState(state string) {
+	switch state {
+		case ActionApplying:
+			<span class="turn-action__state">{ i18n.T(ctx, "assistant.action.applying") }</span>
+		case ActionDone:
+			<span class="turn-action__state turn-action__state--done">
+				@iconCheck(14)
+				{ i18n.T(ctx, "assistant.action.done") }
+			</span>
+		case ActionFailed:
+			<span class="turn-action__state turn-action__state--failed">{ i18n.T(ctx, "assistant.action.notDone") }</span>
+		case ActionDismissed:
+			<span class="turn-action__state">{ i18n.T(ctx, "assistant.action.dismissed") }</span>
+	}
+}
+
+templ changeText(c AssistantChange, lines []string) {
+	{{ shown, folded := c.foldedLines(lines) }}
+	for _, l := range shown {
+		if c.Address {
+			<bdi class="turn-change__line turn-change__line--address" dir="ltr">{ l }</bdi>
+		} else {
+			<span class="turn-change__line">{ l }</span>
+		}
+	}
+	if len(folded) > 0 {
+		<details class="turn-change__more" data-preserve-attr="open">
+			<summary>{ i18n.T(ctx, "assistant.change.more", len(folded)) }</summary>
+			for _, l := range folded {
+				<span class="turn-change__line">{ l }</span>
+			}
+		</details>
+	}
+}
+
+templ iconMinimise() {
+	<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg>
+}
+
+templ iconAt() {
+	<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.8"></circle><path d="M15.8 8.2v5a2.6 2.6 0 0 0 5.2 0V12a9 9 0 1 0-3.6 7.2"></path></svg>
+}
+
+templ iconSend() {
+	<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"></path></svg>
+}
+
+templ iconStop() {
+	<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"></rect></svg>
+}
+
+templ iconRemove() {
+	<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+}

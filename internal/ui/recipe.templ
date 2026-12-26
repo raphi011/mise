@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"strconv"
+
 	"github.com/raphi011/mise/internal/catalog"
 	"github.com/raphi011/mise/internal/i18n"
 )
@@ -10,7 +12,7 @@ import (
 // the signal, which reopens the stream.
 templ RecipePage(p Page, v RecipeView) {
 	@Layout(p) {
-		<div class="recipe" data-signals={ "{servings: " + FormatServings(v.Servings) + ", nutOpen: false}" } data-effect={ recipeLive(v.ID) }>
+		<div class="recipe" data-signals={ "{servings: " + FormatServings(v.Servings) + ", base: " + itoa(v.Base) + ", own: " + strconv.FormatBool(v.Servings != float64(v.Base)) + ", nutOpen: false}" } data-effect={ recipeLive(v.ID) }>
 			@RecipeRegion(v)
 			<div class="recipe-cta only-phone">
 				@AddToPlanButton(v.ID, "")

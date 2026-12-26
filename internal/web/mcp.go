@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -18,6 +19,7 @@ import (
 	"github.com/raphi011/mise/internal/auth"
 	"github.com/raphi011/mise/internal/buildinfo"
 	"github.com/raphi011/mise/internal/i18n"
+	"github.com/raphi011/mise/internal/recipes"
 )
 
 // The MCP endpoint (docs/mcp.md) offers the REST API's operations as tools
@@ -37,10 +39,9 @@ Dates are YYYY-MM-DD in the household's time zone; whoami tells today's date.`
 
 // mcpHandler serves /mcp for requests that mcpAuth let through.
 func (s *Server) mcpHandler() http.Handler {
-	schemas := mcp.NewSchemaCache()
 	return mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 		id, _ := auth.FromContext(r.Context())
-		return s.mcpServer(id, i18n.Locale(r.Context()), schemas)
+		return s.mcpServer(id, i18n.Locale(r.Context()), s.mcpSchemas)
 	}, &mcp.StreamableHTTPOptions{
 		Stateless:           true,
 		JSONResponse:        true,
@@ -96,10 +97,17 @@ type toolMessage string
 
 func (m toolMessage) Error() string { return string(m) }
 
+// toolFailureKey is the context key of a *error that toolErr also stores
+// the original error in, for the assistant's in-process server.
+type toolFailureKey struct{}
+
 // toolErr turns an operation's error into the message the agent sees:
 // validation errors with their fields, not-found, problems as they are.
 // Anything else is logged and hidden.
 func (s *Server) toolErr(ctx context.Context, tool string, err error) error {
+	if sink, ok := ctx.Value(toolFailureKey{}).(*error); ok {
+		*sink = err
+	}
 	var p *apiProblem
 	var fe fieldErrors
 	switch {
@@ -109,6 +117,10 @@ func (s *Server) toolErr(ctx context.Context, tool string, err error) error {
 		return toolMessage(problemText(i18n.T(ctx, "form.error.summary"), translateFields(ctx, fe)))
 	case isNotFound(err):
 		return toolMessage("Not found: no such id in this household.")
+	case errors.Is(err, recipes.ErrChanged):
+		return toolMessage("The recipe was changed since. Read it again before updating it.")
+	case ctx.Err() != nil:
+		return toolMessage("Canceled.")
 	default:
 		s.log.ErrorContext(ctx, "mcp tool failed", slog.String("tool", tool), slog.Any("err", err))
 		return toolMessage("Something went wrong.")
@@ -212,6 +224,22 @@ func (in mcpRecipeIn) recipeIn() (recipeIn, error) {
 type mcpUpdateRecipeIn struct {
 	ID     string      `json:"id" jsonschema:"the recipe's id"`
 	Recipe mcpRecipeIn `json:"recipe" jsonschema:"the whole recipe: tags, ingredients, steps and links left out are removed"`
+	// IfUpdatedAt makes the update fail when someone changed the recipe.
+	IfUpdatedAt string `json:"if_updated_at,omitempty" jsonschema:"the updated_at get_recipe returned: refuse the update when the recipe was changed since"`
+}
+
+func (in mcpUpdateRecipeIn) recipeIn() (recipeIn, error) {
+	out, err := in.Recipe.recipeIn()
+	if err != nil || in.IfUpdatedAt == "" {
+		return out, err
+	}
+	at, err := time.Parse(time.RFC3339Nano, in.IfUpdatedAt)
+	if err != nil {
+		return out, &apiProblem{code: "invalid", message: "Some fields need another look.",
+			fields: map[string]string{"if_updated_at": "Not a time; use updated_at as get_recipe returned it."}}
+	}
+	out.ifUpdatedAt = &at
+	return out, nil
 }
 
 type mcpSetPhotoIn struct {
@@ -337,6 +365,8 @@ func (s *Server) mcpServer(id *auth.Identity, lang language.Tag, schemas *mcp.Sc
 			return s.doList(ctx, listID)
 		})
 
+	s.moreReadTools(srv, id, lang)
+
 	if !id.APIScope.Can(true) {
 		return srv
 	}
@@ -353,13 +383,13 @@ func (s *Server) mcpServer(id *auth.Identity, lang language.Tag, schemas *mcp.Sc
 	addTool(s, srv, id, lang, &mcp.Tool{Name: "update_recipe", Title: "Update recipe",
 		Description: "Replace a recipe. Send the whole recipe: tags, ingredients, steps and links left out are removed. " +
 			"Send ingredient ids from get_recipe to keep existing ingredients and their groups. The photo stays; set_recipe_photo changes it.",
-		Annotations: idempotent},
+		Annotations: destructive},
 		func(ctx context.Context, in mcpUpdateRecipeIn) (recipeJSON, error) {
 			recipeID, err := mcpID("id", in.ID)
 			if err != nil {
 				return recipeJSON{}, err
 			}
-			r, err := in.Recipe.recipeIn()
+			r, err := in.recipeIn()
 			if err != nil {
 				return recipeJSON{}, err
 			}
@@ -465,6 +495,7 @@ func (s *Server) mcpServer(id *auth.Identity, lang language.Tag, schemas *mcp.Sc
 			}
 			return mcpDone{OK: true}, s.doRemoveEntry(ctx, entryID)
 		})
+	s.moreWriteTools(srv, id, lang)
 	return srv
 }
 

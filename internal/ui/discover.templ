@@ -31,7 +31,7 @@ templ SearchWeb(v WebView) {
 					<p class="muted">
 						{ i18n.T(ctx, "discover.web.noSites") }
 						if v.CanEnable {
-							<a href="/settings/household#sites">{ i18n.T(ctx, "discover.web.chooseSites") }</a>
+							<a href={ templ.SafeURL(RecipeSitesPath) }>{ i18n.T(ctx, "discover.web.chooseSites") }</a>
 						}
 					</p>
 				} else if v.Short > 0 {
