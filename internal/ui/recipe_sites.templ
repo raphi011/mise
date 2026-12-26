@@ -1,0 +1,144 @@
+package ui
+
+import "github.com/raphi011/mise/internal/i18n"
+
+// RecipeSitesPath is Settings › Recipe sites.
+const RecipeSitesPath = "/settings/recipe-sites"
+
+// RecipeSitesView is Settings › Recipe sites (admins): the sites the
+// recipe search asks.
+type RecipeSitesView struct {
+	// New holds the add form: site and search_url.
+	New Form
+	// Groups are the sites on the household's list; none when it is empty.
+	Groups []SiteGroup
+	// Removed names the built-in sites taken off the list.
+	Removed []string
+	Notice  string
+}
+
+// SiteGroup is the household's own sites, or the built-in ones in one
+// language.
+type SiteGroup struct {
+	// Name is the group's heading.
+	Name string
+	// Lang is the language's code ("DE"), empty for the household's own.
+	Lang  string
+	Sites []SiteToggle
+}
+
+// SiteToggle is a recipe site and whether the household searches it.
+type SiteToggle struct {
+	Name string
+	// Lang and LangName are the language of one of the household's own
+	// sites, empty when it is not known.
+	Lang     string
+	LangName string
+	On       bool
+}
+
+templ RecipeSites(p Page, v RecipeSitesView) {
+	@Layout(p) {
+		<div class="stack">
+			@notice(v.Notice)
+			<p class="lead">{ i18n.T(ctx, "sites.lead") }</p>
+			<form class="stack" method="post" action={ templ.SafeURL(RecipeSitesPath + "/add") } novalidate>
+				@formAlert(v.New)
+				<div class="inline-add">
+					<label class="visually-hidden" for="new-site">{ i18n.T(ctx, "sites.new") }</label>
+					<input
+						class="input input--pill"
+						id="new-site"
+						name="site"
+						type="text"
+						inputmode="url"
+						required
+						autocomplete="off"
+						autocapitalize="off"
+						spellcheck="false"
+						value={ v.New.Value("site") }
+						placeholder={ i18n.T(ctx, "sites.newPlaceholder") }
+						if v.New.Error("site") != "" {
+							aria-invalid="true"
+							aria-describedby="new-site-error"
+						}
+					/>
+					<button class="btn btn--strong inline-add__submit" type="submit">{ i18n.T(ctx, "sites.add") }</button>
+				</div>
+				@fieldError("new-site-error", v.New.Error("site"))
+				<details class="disclosure" open?={ v.New.Error("search_url") != "" || v.New.Value("search_url") != "" }>
+					<summary class="disclosure__summary">
+						{ i18n.T(ctx, "sites.advanced") }
+						@chevron()
+					</summary>
+					<div class="disclosure__body">
+						@textField(Field{ID: "new-site-search", Name: "search_url", Label: i18n.T(ctx, "sites.searchURL"),
+							Hint:  i18n.T(ctx, "sites.searchURLHint"),
+							Attrs: templ.Attributes{"autocomplete": "off", "autocapitalize": "off", "spellcheck": "false", "inputmode": "url", "placeholder": "https://example.com/search?q={query}"}}, v.New)
+					</div>
+				</details>
+			</form>
+			if len(v.Groups) == 0 {
+				<section class="empty">
+					<p>{ i18n.T(ctx, "sites.empty") }</p>
+				</section>
+			} else {
+				<form id="site-remove" method="post" action={ templ.SafeURL(RecipeSitesPath + "/remove") }></form>
+				<form class="stack" method="post" action={ templ.SafeURL(RecipeSitesPath) }>
+					for _, g := range v.Groups {
+						<fieldset class="form-group">
+							<legend class="form-group__title">
+								{ g.Name }
+								if g.Lang != "" {
+									<span class="lang-badge" aria-hidden="true">{ g.Lang }</span>
+								}
+							</legend>
+							<div class="card toggle-rows">
+								for _, st := range g.Sites {
+									<div class="site-row">
+										<input type="hidden" name="listed" value={ st.Name }/>
+										<label class="toggle-row">
+											<span class="toggle-row__text">
+												<span class="toggle-row__title">
+													{ st.Name }
+													if st.Lang != "" {
+														@langBadge(st.Lang, st.LangName)
+													}
+												</span>
+											</span>
+											<input type="checkbox" role="switch" name="sites" value={ st.Name } checked?={ st.On }/>
+										</label>
+										// Submits the form above, so that Enter on a switch saves.
+										<button class="icon-btn" type="submit" form="site-remove" name="site" value={ st.Name } aria-label={ i18n.T(ctx, "sites.remove", st.Name) }>
+											@iconTrash()
+										</button>
+									</div>
+								}
+							</div>
+						</fieldset>
+					}
+					<span class="settings-section__foot">{ i18n.T(ctx, "sites.foot") }</span>
+					<div>
+						<button class="btn btn--primary" type="submit">{ i18n.T(ctx, "form.save") }</button>
+					</div>
+				</form>
+			}
+			if len(v.Removed) > 0 {
+				<section class="stack" aria-labelledby="removed-title">
+					<h2 class="section-title" id="removed-title">{ i18n.T(ctx, "sites.removed") }</h2>
+					<ul class="list" role="list">
+						for _, name := range v.Removed {
+							<li class="list__row">
+								<span class="list__link"><span class="list__text">{ name }</span></span>
+								<form class="inline-form" method="post" action={ templ.SafeURL(RecipeSitesPath + "/add") }>
+									<input type="hidden" name="site" value={ name }/>
+									<button class="btn btn--ghost btn--small" type="submit" aria-label={ i18n.T(ctx, "sites.restoreNamed", name) }>{ i18n.T(ctx, "sites.restore") }</button>
+								</form>
+							</li>
+						}
+					</ul>
+				</section>
+			}
+		</div>
+	}
+}

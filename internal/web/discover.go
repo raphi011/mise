@@ -30,41 +30,32 @@ import (
 const discoverRefresh = 3
 
 // webSearch reads the web part of a search from a request's q, site and
-// wp values. An unknown site searches all of them.
-func (s *Server) webSearch(q, site, pages string) ui.WebSearch {
+// wp values. webScope drops a site the household does not search.
+func webSearch(q, site, pages string) ui.WebSearch {
 	n, _ := strconv.Atoi(pages)
-	w := ui.WebSearch{Query: discover.Query(q), Pages: discover.Pages(n)}
-	if s.discover.HasSite(site) {
-		w.Site = site
-	}
-	return w
+	return ui.WebSearch{Query: discover.Query(q), Site: site, Pages: discover.Pages(n)}
 }
 
 // webScope is what a web search covers: the sites the household
 // searches and, of those, the ones this search asks.
 type webScope struct {
 	sites    []discover.Site
-	searched []string
+	searched []discover.Site
 	// search is the search with a site filter dropped that names a site
 	// the household no longer searches.
 	search ui.WebSearch
 }
 
 func (s *Server) webScope(ctx context.Context, sc store.Scoped, w ui.WebSearch) (webScope, error) {
-	settings, err := s.discover.Settings(ctx, sc)
+	l, err := s.discover.List(ctx, sc)
 	if err != nil {
 		return webScope{}, err
 	}
-	out := webScope{search: w}
-	for _, st := range settings {
-		if st.Enabled {
-			out.sites = append(out.sites, st.Site)
-			out.searched = append(out.searched, st.Site.Name())
-		}
-	}
+	sites := l.Enabled()
+	out := webScope{sites: sites, searched: sites, search: w}
 	if w.Site != "" {
-		if slices.Contains(out.searched, w.Site) {
-			out.searched = []string{w.Site}
+		if i := slices.IndexFunc(sites, func(st discover.Site) bool { return st.Name() == w.Site }); i >= 0 {
+			out.searched = sites[i : i+1]
 		} else {
 			out.search.Site = ""
 		}
@@ -79,7 +70,9 @@ func (s *Server) webBase(ctx context.Context, scope webScope, admin bool) ui.Web
 	v := ui.WebView{Search: scope.search}
 	langs := map[string]bool{}
 	for _, st := range scope.sites {
-		langs[siteLanguage(st)] = true
+		if code := siteLanguage(st); code != "" {
+			langs[code] = true
+		}
 	}
 	v.Mixed = len(langs) > 1
 	switch len(scope.sites) {
@@ -89,7 +82,11 @@ func (s *Server) webBase(ctx context.Context, scope webScope, admin bool) ui.Web
 		v.Site = scope.sites[0].Name()
 	default:
 		for _, st := range scope.sites {
-			v.Sites = append(v.Sites, ui.WebSite{Name: st.Name(), Lang: siteLanguage(st), LangName: languageName(ctx, st.Language())})
+			site := ui.WebSite{Name: st.Name(), Lang: siteLanguage(st)}
+			if site.Lang != "" {
+				site.LangName = languageName(ctx, st.Language())
+			}
+			v.Sites = append(v.Sites, site)
 		}
 	}
 	if v.Search.Query != "" && !discover.Searchable(v.Search.Query) {
@@ -98,8 +95,12 @@ func (s *Server) webBase(ctx context.Context, scope webScope, admin bool) ui.Web
 	return v
 }
 
-// siteLanguage is a site's language as a short code ("DE").
+// siteLanguage is a site's language as a short code ("DE"), or empty when
+// it is not known.
 func siteLanguage(st discover.Site) string {
+	if st.Language() == language.Und {
+		return ""
+	}
 	b, _ := st.Language().Base()
 	return strings.ToUpper(b.String())
 }
@@ -243,11 +244,16 @@ func (s *Server) discoverImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := identity(r)
-	ws := s.webSearch(r.PostFormValue("q"), r.PostFormValue("site"), r.PostFormValue("wp"))
+	ws := webSearch(r.PostFormValue("q"), r.PostFormValue("site"), r.PostFormValue("wp"))
 	// A site's recipe is imported in the form its hits use, so the hit
 	// follows the import whatever spelling of the address was posted.
 	link := r.PostFormValue("url")
-	recipe, _, isRecipe := s.discover.RecipeURL(link)
+	sites, err := s.discover.List(ctx, sc)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	recipe, site, isRecipe := sites.RecipeURL(link)
 	if isRecipe {
 		link = recipe
 	}
@@ -267,7 +273,7 @@ func (s *Server) discoverImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if isRecipe && r.PostFormValue("from") == "preview" {
-		s.answerPreviewImport(w, r, sc, id.UserID, link, ws, alert)
+		s.answerPreviewImport(w, r, sc, sites, id.UserID, link, site, ws, alert)
 		return
 	}
 	if alert == "" && !isDatastar(r) {
@@ -299,7 +305,18 @@ func (s *Server) discoverImport(w http.ResponseWriter, r *http.Request) {
 
 // discoverPhoto serves a hit's photo from the site.
 func (s *Server) discoverPhoto(w http.ResponseWriter, r *http.Request) {
-	res, err := s.discover.Photo(r.Context(), r.URL.Query().Get("u"))
+	ctx := r.Context()
+	sc, err := s.db.Scope(ctx)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	sites, err := s.discover.List(ctx, sc)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	res, err := s.discover.Photo(ctx, sites, r.URL.Query().Get("u"))
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -327,7 +344,7 @@ func (s *Server) searchWebLive(w http.ResponseWriter, r *http.Request, sc store.
 			return
 		}
 	}
-	ws := s.webSearch(sig.Query, sig.Site, strconv.Itoa(sig.Pages))
+	ws := webSearch(sig.Query, sig.Site, strconv.Itoa(sig.Pages))
 	s.serveLive(w, r, id, live.Stream{
 		Refresh: func(ctx context.Context, sse *datastar.ServerSentEventGenerator) error {
 			scope, err := s.webScope(ctx, sc, ws)
@@ -360,18 +377,23 @@ func (s *Server) searchWebLive(w http.ResponseWriter, r *http.Request, sc store.
 func (s *Server) discoverPreview(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	query := r.URL.Query()
-	link, site, ok := s.discover.RecipeURL(query.Get("u"))
-	if !ok {
-		s.notFound(w, r)
-		return
-	}
 	sc, err := s.db.Scope(ctx)
 	if err != nil {
 		s.serverError(w, r, err)
 		return
 	}
-	ws := s.webSearch(query.Get("q"), query.Get("site"), query.Get("wp"))
-	v, err := s.discoverPreviewView(ctx, sc, identity(r), link, site, ws)
+	sites, err := s.discover.List(ctx, sc)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	link, site, ok := sites.RecipeURL(query.Get("u"))
+	if !ok {
+		s.notFound(w, r)
+		return
+	}
+	ws := webSearch(query.Get("q"), query.Get("site"), query.Get("wp"))
+	v, err := s.discoverPreviewView(ctx, sc, sites, identity(r), link, site, ws)
 	if err != nil {
 		s.serverError(w, r, err)
 		return
@@ -382,13 +404,13 @@ func (s *Server) discoverPreview(w http.ResponseWriter, r *http.Request) {
 // discoverPreviewView reads the recipe at link the way an import starts
 // (its recipe data, matched to the household's items, without a model)
 // and marks the viewer's import state.
-func (s *Server) discoverPreviewView(ctx context.Context, sc store.Scoped, id *auth.Identity, link, site string, ws ui.WebSearch) (ui.DiscoverPreviewView, error) {
+func (s *Server) discoverPreviewView(ctx context.Context, sc store.Scoped, sites discover.List, id *auth.Identity, link, site string, ws ui.WebSearch) (ui.DiscoverPreviewView, error) {
 	v := ui.DiscoverPreviewView{Site: site, Search: ws, Hit: ui.DiscoverHit{Site: site, URL: link}}
 	_, v.SourceHost = sourceLink(link)
 	d, err := s.ai.PreviewDraft(ctx, sc, link, i18n.Locale(ctx))
 	switch {
 	case err == nil:
-		rv := s.previewRecipe(ctx, d, link, unitSystem(id))
+		rv := previewRecipe(ctx, sites, d, link, unitSystem(id))
 		v.Recipe, v.Hit.Title = &rv, rv.Name
 	case errors.Is(err, ai.ErrNoRecipe):
 		v.NoRecipe = true
@@ -420,7 +442,7 @@ func (s *Server) markHit(ctx context.Context, sc store.Scoped, user uuid.UUID, h
 // previewRecipe shows a draft the way the recipe page would once it is
 // saved: amounts at the recipe's servings in the viewer's units, and
 // ingredient mentions in the steps.
-func (s *Server) previewRecipe(ctx context.Context, d ai.Draft, link string, sys groceries.System) ui.ReadOnlyRecipeView {
+func previewRecipe(ctx context.Context, sites discover.List, d ai.Draft, link string, sys groceries.System) ui.ReadOnlyRecipeView {
 	rec := recipes.Recipe{Name: d.Name, Description: d.Description, Servings: d.Servings}
 	if rec.Servings == 0 {
 		rec.Servings = ai.DefaultServings
@@ -443,7 +465,7 @@ func (s *Server) previewRecipe(ctx context.Context, d ai.Draft, link string, sys
 	if d.CookMin > 0 {
 		v.Cook = minutes(ctx, &d.CookMin)
 	}
-	if s.discover.IsPhoto(d.ImageURL) {
+	if sites.IsPhoto(d.ImageURL) {
 		v.PhotoURL = ui.DiscoverPhotoHref(d.ImageURL)
 	}
 	v.SourceURL, v.SourceHost = sourceLink(link)
@@ -472,7 +494,7 @@ func (s *Server) renderDiscoverPreview(w http.ResponseWriter, r *http.Request, s
 // answerPreviewImport answers an import started from the preview: the
 // import state in place with JavaScript, else the preview again (with the
 // error when it failed).
-func (s *Server) answerPreviewImport(w http.ResponseWriter, r *http.Request, sc store.Scoped, user uuid.UUID, link string, ws ui.WebSearch, alert string) {
+func (s *Server) answerPreviewImport(w http.ResponseWriter, r *http.Request, sc store.Scoped, sites discover.List, user uuid.UUID, link, site string, ws ui.WebSearch, alert string) {
 	ctx := r.Context()
 	if alert == "" && !isDatastar(r) {
 		seeOther(w, r, ui.DiscoverPreviewHref(link, ws))
@@ -487,8 +509,7 @@ func (s *Server) answerPreviewImport(w http.ResponseWriter, r *http.Request, sc 
 		s.sendPatches(w, r, patchTempl(ui.DiscoverPreviewAction(v)))
 		return
 	}
-	_, site, _ := s.discover.RecipeURL(link)
-	v, err := s.discoverPreviewView(ctx, sc, identity(r), link, site, ws)
+	v, err := s.discoverPreviewView(ctx, sc, sites, identity(r), link, site, ws)
 	if err != nil {
 		s.serverError(w, r, err)
 		return
@@ -502,12 +523,17 @@ func (s *Server) answerPreviewImport(w http.ResponseWriter, r *http.Request, sc 
 // recipe page again.
 func (s *Server) discoverPreviewLive(w http.ResponseWriter, r *http.Request, sc store.Scoped, id *auth.Identity) {
 	query := r.URL.Query()
-	link, _, ok := s.discover.RecipeURL(query.Get("u"))
+	sites, err := s.discover.List(r.Context(), sc)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	link, _, ok := sites.RecipeURL(query.Get("u"))
 	if !ok {
 		s.notFound(w, r)
 		return
 	}
-	v := ui.DiscoverPreviewView{Search: s.webSearch(query.Get("q"), query.Get("site"), query.Get("wp")), Hit: ui.DiscoverHit{URL: link}}
+	v := ui.DiscoverPreviewView{Search: webSearch(query.Get("q"), query.Get("site"), query.Get("wp")), Hit: ui.DiscoverHit{URL: link}}
 	s.serveLive(w, r, id, live.Stream{
 		Refresh: func(ctx context.Context, sse *datastar.ServerSentEventGenerator) error {
 			if err := s.markHit(ctx, sc, id.UserID, &v.Hit); err != nil {

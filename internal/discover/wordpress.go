@@ -100,17 +100,26 @@ type wordPressResult struct {
 var wordPressSizes = []string{"medium_large", "medium", "large"}
 
 func (s wordPress) ParseResults(f ai.Fetched, page int) (ResultPage, error) {
+	return readWordPress(f, page, s.RecipeURL, s.PhotoHost)
+}
+
+// readWordPress reads the REST API's answer: the posts recipeURL accepts,
+// with photos from the hosts photoHost accepts.
+func readWordPress(f ai.Fetched, page int, recipeURL func(*url.URL) (string, bool), photoHost func(string) bool) (ResultPage, error) {
 	var posts []wordPressResult
 	if err := json.Unmarshal(f.Body, &posts); err != nil {
 		return ResultPage{}, fmt.Errorf("wordpress results: %w", err)
 	}
 	var res ResultPage
 	for _, p := range posts {
+		if len(res.Hits) == maxHits {
+			break
+		}
 		u, err := url.Parse(p.Link)
 		if err != nil {
 			continue
 		}
-		recipe, ok := s.RecipeURL(u)
+		recipe, ok := recipeURL(u)
 		if !ok {
 			continue
 		}
@@ -127,7 +136,7 @@ func (s wordPress) ParseResults(f ai.Fetched, page int) (ResultPage, error) {
 					break
 				}
 			}
-			if pu, err := url.Parse(photo); err == nil && photo != "" && s.PhotoHost(pu.Host) {
+			if pu, err := url.Parse(photo); err == nil && photo != "" && photoHost(pu.Host) {
 				h.Photo = pu.String()
 			}
 		}

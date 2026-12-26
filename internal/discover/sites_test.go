@@ -107,7 +107,7 @@ func TestCardSites(t *testing.T) {
 				t.Errorf("kind %v", kind)
 			}
 			f := &fakeFetcher{pages: map[string]string{u: readFixture(t, tc.fixture)}}
-			res := discover.New(f, []discover.Site{st}, nil).Search(t.Context(), tc.q, []string{tc.site}, 1)
+			res := discover.New(f, []discover.Site{st}, nil).Search(t.Context(), tc.q, []discover.Site{st}, 1)
 			if res.Err != nil || len(res.Hits) == 0 {
 				t.Fatalf("hits %v, err %v", res.Hits, res.Err)
 			}

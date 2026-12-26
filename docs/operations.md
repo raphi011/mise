@@ -342,6 +342,27 @@ required and must be an address the server lets you send from. Email links
 are built from `MISE_BASE_URL` (or the URL stored at setup); without either,
 no email is sent.
 
+## Recipe sites
+
+The recipe search also asks recipe websites through their own search. An
+admin edits the household's list under Settings › Recipe sites: turn sites
+on and off, remove them, and add others (up to 20). Every household starts
+with the built-in sites, those in its default language turned on; they
+follow the language until an admin saves a choice.
+
+To add a site, enter its address. mise reads its home page to find its
+search: the WordPress API, the search it describes for search engines
+(schema.org `SearchAction`) or its search form. If it finds none, enter the
+address of the site's results with `{query}` in place of the search term,
+such as `https://example.com/search?q={query}`. mise then tries the search
+and adds the site only when it can read recipes from the results. Sites that
+build their results with JavaScript or refuse automated requests cannot be
+added, though a recipe's link can still be imported.
+
+Added sites are fetched like recipe links: from public addresses on port 80
+or 443 only, redirects included. Except for WordPress sites, only their
+first page of results is shown.
+
 ## AI import
 
 Recipe links import without a model when the page carries schema.org

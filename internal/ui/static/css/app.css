@@ -1763,6 +1763,12 @@ a.list__link:hover, summary.list__link:hover { color: var(--ink); background: va
   .toggle-row input[role="switch"], .toggle-row input[role="switch"]::after { transition: none; }
 }
 .toggle-rows .toggle-row { padding: 10px 0; }
+/* A recipe site's switch with the button that removes it. */
+.site-row { display: flex; align-items: center; gap: var(--space-2); }
+.site-row + .site-row { border-top: 1px solid var(--surface-2); }
+.site-row .toggle-row { flex: 1; min-width: 0; }
+.site-row .toggle-row__title { overflow-wrap: anywhere; }
+.site-row .icon-btn { margin-right: -10px; }
 .toggle-row--inline { min-height: var(--target); justify-content: flex-start; flex-direction: row-reverse; font-size: 14px; }
 
 /* ---- Search ---- */

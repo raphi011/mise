@@ -39,11 +39,26 @@ type cardSite struct {
 	// photoSize, when set, asks the site's image service for a photo at
 	// the size results show.
 	photoSize func(*url.URL)
+	// recipe and photoOn, when set, replace recipeHost and recipePath, and
+	// photoHosts, for a site whose addresses are not known; skip leaves out
+	// links that are no results.
+	recipe  func(*url.URL) (string, bool)
+	photoOn func(host string) bool
+	skip    func(*html.Node) bool
+	// title, when set, finds a recipe's title in its card before the
+	// card's heading does.
+	title func(card *html.Node, recipe string) string
+	// maxHits is how many hits are read, maxHits when zero.
+	maxHits int
 }
 
 // maxCardDepth bounds how far above a recipe link its card may start, so a
 // page with a single result does not make the whole page its card.
 const maxCardDepth = 8
+
+// maxCards is how many cards of one recipe are looked at for a photo. A
+// page can link a recipe any number of times, at any depth.
+const maxCards = 5
 
 // maxSnippet is the longest snippet kept, in characters.
 const maxSnippet = 200
@@ -57,10 +72,16 @@ func (s cardSite) SearchURL(q string, page int) (string, ai.Kind) {
 }
 
 func (s cardSite) PhotoHost(host string) bool {
+	if s.photoOn != nil {
+		return s.photoOn(host)
+	}
 	return slices.ContainsFunc(s.photoHosts, func(h string) bool { return strings.EqualFold(h, host) })
 }
 
 func (s cardSite) RecipeURL(u *url.URL) (string, bool) {
+	if s.recipe != nil {
+		return s.recipe(u)
+	}
 	if !strings.EqualFold(u.Host, s.recipeHost) || !s.recipePath.MatchString(u.Path) {
 		return "", false
 	}
@@ -88,7 +109,7 @@ func (s cardSite) ParseResults(f ai.Fetched, page int) (ResultPage, error) {
 			continue
 		}
 		recipe, ok := s.RecipeURL(u)
-		if !ok {
+		if !ok || (s.skip != nil && s.skip(a)) {
 			continue
 		}
 		links[a] = recipe
@@ -118,21 +139,40 @@ func (s cardSite) ParseResults(f ai.Fetched, page int) (ResultPage, error) {
 		}
 	}
 
+	limit := s.maxHits
+	if limit == 0 {
+		limit = maxHits
+	}
 	var res ResultPage
 	for _, recipe := range order {
+		if len(res.Hits) == limit {
+			break
+		}
 		h := Hit{URL: recipe}
+		// The first card with a photo, or the first.
 		var card *html.Node
+		seen := map[*html.Node]bool{}
 		for _, a := range byRecipe[recipe] {
 			c := cardOf(a, recipe, inside)
-			if card == nil || (s.photo(card, base) == "" && s.photo(c, base) != "") {
-				card = c
+			if seen[c] {
+				continue
+			}
+			seen[c] = true
+			photo := s.photo(c, base)
+			if card == nil || photo != "" {
+				card, h.Photo = c, photo
+			}
+			if photo != "" || len(seen) == maxCards {
+				break
 			}
 		}
 		it := listed[recipe]
-		h.Title = firstOf(cardTitle(card), it.Name, linkTitle(byRecipe[recipe]))
+		if s.title != nil {
+			h.Title = s.title(card, recipe)
+		}
+		h.Title = firstOf(h.Title, cardTitle(card), it.Name, linkTitle(byRecipe[recipe]))
 		// The card's photo is sized for a list; the ItemList's is often the
 		// original.
-		h.Photo = s.photo(card, base)
 		if p, err := url.Parse(it.Image); h.Photo == "" && err == nil && it.Image != "" && s.PhotoHost(p.Host) {
 			h.Photo = it.Image
 		}

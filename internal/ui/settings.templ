@@ -94,6 +94,14 @@ templ Settings(p Page, v SettingsView) {
 								<a class="list__link" href="/settings/household">
 									<span class="list__text">
 										<span>{ v.Household }</span>
+									</span>
+									@chevron()
+								</a>
+							</li>
+							<li class="list__row">
+								<a class="list__link" href={ templ.SafeURL(RecipeSitesPath) }>
+									<span class="list__text">
+										<span>{ i18n.T(ctx, "sites.title") }</span>
 										<span class="list__note">{ i18n.T(ctx, "settings.householdSites", v.Sites) }</span>
 									</span>
 									@chevron()

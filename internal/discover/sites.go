@@ -10,8 +10,13 @@ import (
 	"golang.org/x/text/language"
 )
 
-// Sites are the recipe sites mise can search, grouped by language. Their
-// order is the order hits are interleaved in.
+// Sites are the built-in recipe sites every household's list starts with,
+// grouped by language. Their order is the order hits are interleaved in.
+//
+// A site added here joins every household's list. A release that adds one
+// must ship a migration that marks it removed (household_recipe_sites) for
+// the households that removed every built-in site before it, so that an
+// emptied list stays empty.
 func Sites() []Site {
 	return []Site{
 		Chefkoch(),

@@ -169,6 +169,8 @@ func otherSite(t *testing.T, searches *atomic.Int32) *httptest.Server {
 type sites struct {
 	ich, other        *httptest.Server
 	ichHits, otherHit atomic.Int32
+	fetcher           discover.Fetcher
+	builtin           []discover.Site
 }
 
 func withSites(t *testing.T, s *Server) *sites {
@@ -178,18 +180,18 @@ func withSites(t *testing.T, s *Server) *sites {
 	ich, _ := url.Parse(ss.ich.URL)
 	other, _ := url.Parse(ss.other.URL)
 	fetcher := ai.NewFetcher().AllowForTest(func(netip.AddrPort) bool { return true }, 5*time.Second)
-	s.discover = discover.New(fetcher, []discover.Site{discover.NewIchkoche(ich, ich.Host), listSite{"kochbar.test", other}}, nil)
+	ss.fetcher, ss.builtin = fetcher, []discover.Site{discover.NewIchkoche(ich, ich.Host), listSite{"kochbar.test", other}}
+	s.discover = discover.New(ss.fetcher, ss.builtin, nil)
 	return ss
 }
 
 func (ss *sites) searches() int32 { return ss.ichHits.Load() + ss.otherHit.Load() }
 
 // enableSites makes admin's household search the named sites, through
-// Settings › Household. The household is the one setupForm creates.
+// Settings › Recipe sites.
 func enableSites(t *testing.T, admin *browser, names ...string) {
 	t.Helper()
-	form := url.Values{"household": {"Home"}, "timezone": {"Europe/Vienna"}, "week_start": {"mon"}, "language": {"en"}, "sites": names}
-	admin.post("/settings/household", form).expect(t, "enable sites", http.StatusSeeOther, "/settings/household?done=saved")
+	admin.post(ui.RecipeSitesPath, url.Values{"listed": {"ichkoche.at", "kochbar.test"}, "sites": names}).expect(t, "enable sites", http.StatusSeeOther, ui.RecipeSitesPath+"?done=saved")
 }
 
 // inOrder reports whether body has each of want, in that order.

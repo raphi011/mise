@@ -75,6 +75,46 @@ func text(n *html.Node) string {
 	return strings.Join(strings.Fields(b.String()), " ")
 }
 
+// shortText is text(n) when that has at most max characters and n at most
+// maxTextNodes nodes, else empty. It stops reading there, so asking for it
+// at every level of a page stays cheap.
+func shortText(n *html.Node, max int) string {
+	var parts []string
+	nodes, size := 0, 0
+	var walk func(*html.Node) bool
+	walk = func(n *html.Node) bool {
+		if nodes++; nodes > maxTextNodes {
+			return false
+		}
+		if n.Type == html.TextNode {
+			// White space is dropped below, but reading it costs the same.
+			if size += len(n.Data); size > maxTextBytes {
+				return false
+			}
+			parts = append(parts, strings.Fields(n.Data)...)
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			if !walk(c) {
+				return false
+			}
+		}
+		return true
+	}
+	if !walk(n) {
+		return ""
+	}
+	if t := strings.Join(parts, " "); utf8.RuneCountInString(t) <= max {
+		return t
+	}
+	return ""
+}
+
+// Limits of shortText.
+const (
+	maxTextNodes = 200
+	maxTextBytes = 4 << 10
+)
+
 // parseHTML parses a fetched page in the charset it declares.
 func parseHTML(f ai.Fetched) (*html.Node, error) {
 	r, err := charset.NewReader(bytes.NewReader(f.Body), f.ContentType)
