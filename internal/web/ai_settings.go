@@ -11,7 +11,7 @@ import (
 	"github.com/raphi011/mise/internal/ui"
 )
 
-// ---- AI import (Settings › AI import, admins) ----
+// ---- AI (Settings › AI, admins) ----
 
 func (s *Server) aiSettingsPage(w http.ResponseWriter, r *http.Request) {
 	s.renderAISettings(w, r, http.StatusOK, ui.Form{}, "")
@@ -43,6 +43,7 @@ func (s *Server) renderAISettings(w http.ResponseWriter, r *http.Request, status
 			}
 		}
 		set("enabled", st.Enabled)
+		set("allow_assistant", st.AllowAssistant)
 		set("allow_fetch_page", st.Permissions.FetchPage)
 		set("allow_search_items", st.Permissions.SearchItems)
 		set("allow_create_item", st.Permissions.CreateItem)
@@ -119,10 +120,12 @@ func (s *Server) storeAISettings(w http.ResponseWriter, r *http.Request) bool {
 		s.serverError(w, r, err)
 		return false
 	}
-	f := formOf(r, "enabled", "provider", "endpoint", "model", "allow_fetch_page", "allow_search_items", "allow_create_item")
+	f := formOf(r, "enabled", "allow_assistant", "provider", "endpoint", "model", "allow_fetch_page", "allow_search_items", "allow_create_item")
 	on := func(name string) bool { return f.Value(name) != "" }
 	err = s.ai.SaveSettings(ctx, sc, identity(r).UserID, ai.SettingsInput{
-		Enabled:  on("enabled"),
+		Enabled:        on("enabled"),
+		AllowAssistant: on("allow_assistant"),
+
 		Provider: ai.Provider(f.Value("provider")),
 		Endpoint: f.Value("endpoint"),
 		Model:    f.Value("model"),

@@ -154,6 +154,16 @@ func (s *Service) FindByName(ctx context.Context, sc store.Scoped, name string) 
 	return out[0], true, nil
 }
 
+// CountUsing returns how many live, published recipes have an ingredient
+// that is the item.
+func (s *Service) CountUsing(ctx context.Context, sc store.Scoped, item uuid.UUID) (int, error) {
+	var n int
+	err := sc.Read().Get(ctx, &n, `SELECT count(DISTINCT ri.recipe_id) FROM recipe_ingredients ri
+		JOIN recipes r ON r.household_id = ri.household_id AND r.id = ri.recipe_id
+		WHERE ri.household_id = ? AND ri.item_id = ? AND r.deleted_at IS NULL AND r.draft = ?`, sc.HouseholdID(), item, false)
+	return n, err
+}
+
 // NamesOf returns the names of the live, published recipes among ids, in
 // the order of ids; others are left out.
 func (s *Service) NamesOf(ctx context.Context, sc store.Scoped, ids []uuid.UUID) ([]RecipeName, error) {

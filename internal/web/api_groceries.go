@@ -25,6 +25,7 @@ type entryJSON struct {
 	ListID   string `json:"list_id"`
 	Name     string `json:"name"`
 	Amount   string `json:"amount"`
+	Note     string `json:"note"`
 	Category string `json:"category"`
 	// Checked entries are in the cart.
 	Checked   bool       `json:"checked"`
@@ -35,7 +36,7 @@ type entryJSON struct {
 
 func entryToJSON(e groceries.Entry, lang language.Tag) entryJSON {
 	v := entryJSON{
-		ID: e.ID.String(), ListID: e.ListID.String(), Name: e.ItemName, Amount: amountText(e.Amount, lang),
+		ID: e.ID.String(), ListID: e.ListID.String(), Name: e.ItemName, Amount: amountText(e.Amount, lang), Note: e.Note,
 		Checked: e.Checked(), CheckedAt: e.CheckedAt, AddedBy: e.AddedByName, Recipe: e.RecipeName,
 	}
 	if e.Category != nil {

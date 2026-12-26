@@ -247,7 +247,7 @@ func FormatServings(n float64) string {
 // setServings is the Datastar expression that sets the servings signal to
 // the JavaScript number expression n when it is in range.
 func setServings(n string) string {
-	return "(n => n > 0 && n <= " + itoa(MaxServings) + " && ($servings = Math.round(n * 100) / 100))(" + n + ")"
+	return "(n => n > 0 && n <= " + itoa(MaxServings) + " && (n = Math.round(n * 100) / 100, $own = n !== $base, $servings = n))(" + n + ")"
 }
 
 // IngredientView is one ingredient row with its +/✓ toggle.
@@ -401,6 +401,9 @@ type RecipeEditView struct {
 	// ImportCard offers import on a new recipe: "ai" when AI import is on,
 	// "link" when only links import, empty for none.
 	ImportCard string
+	// Changed is the recipe's version when someone changed it after the
+	// editor was opened, so the save was refused.
+	Changed string
 }
 
 // StepRow is one step of the editor: its text and its timer in minutes,
@@ -500,9 +503,11 @@ func libraryMoreHref(v LibraryView) string {
 // request) when the stepper changes it, and the first render is at the new
 // servings. It reads $nutOpen for the same reason: opening or closing the
 // nutrition popup reopens the stream, which keeps an open popup current.
+// $base is the recipe's own servings as the page knows them, and $own whether
+// the viewer chose others.
 func recipeLive(id string) string {
 	return "$servings, $nutOpen, @get('/live?page=recipe&id=" + id +
-		"', {filterSignals: {include: /^(servings|nutOpen)$/}, retryMaxCount: 1000})"
+		"', {filterSignals: {include: /^(servings|base|own|nutOpen)$/}, retryMaxCount: 1000})"
 }
 
 // jsString quotes s as a JavaScript string literal for a Datastar

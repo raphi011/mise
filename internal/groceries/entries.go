@@ -688,8 +688,110 @@ type EntryUpdate struct {
 	Icon string
 }
 
+// EntryPatch is a change to some fields of an entry; the nil ones stay.
+type EntryPatch struct {
+	Name   *string
+	Amount *Amount
+	Note   *string
+	// Category is the item's category by name: an unknown one is created,
+	// an empty one means uncategorised.
+	Category *string
+	ListID   *uuid.UUID
+}
+
+// of is the update that changes e by p. icon is the item's icon override.
+func (p EntryPatch) of(e Entry, icon string) EntryUpdate {
+	u := EntryUpdate{Name: e.ItemName, Amount: e.Amount, Note: e.Note, ListID: e.ListID, Icon: icon}
+	if e.Category != nil {
+		u.CategoryID = &e.Category.ID
+	}
+	if p.Name != nil {
+		u.Name = *p.Name
+	}
+	if p.Amount != nil {
+		u.Amount = *p.Amount
+	}
+	if p.Note != nil {
+		u.Note = *p.Note
+	}
+	if p.Category != nil {
+		u.CategoryID, u.NewCategory.Name = nil, *p.Category
+	}
+	if p.ListID != nil {
+		u.ListID = *p.ListID
+	}
+	return u
+}
+
 // UpdateEntry saves the edit sheet.
 func (s *Service) UpdateEntry(ctx context.Context, sc store.Scoped, id uuid.UUID, u EntryUpdate) error {
+	if err := u.clean(); err != nil {
+		return err
+	}
+	return s.editEntry(ctx, sc, id, u.ListID, func(Entry, string) (EntryUpdate, error) { return u, nil })
+}
+
+// PatchEntry changes the given fields of an entry. The others keep what
+// they are when it is saved, not what the caller last read.
+func (s *Service) PatchEntry(ctx context.Context, sc store.Scoped, id uuid.UUID, p EntryPatch) error {
+	list := uuid.Nil
+	if p.ListID != nil {
+		list = *p.ListID
+	}
+	return s.editEntry(ctx, sc, id, list, func(e Entry, icon string) (EntryUpdate, error) {
+		u := p.of(e, icon)
+		err := u.clean()
+		return u, err
+	})
+}
+
+// PreviewPatch returns the entry as it is and as PatchEntry would leave it,
+// or the error that would give. A category that would be created has no ID.
+func (s *Service) PreviewPatch(ctx context.Context, sc store.Scoped, id uuid.UUID, p EntryPatch) (before, after Entry, err error) {
+	if before, err = s.Entry(ctx, sc, id); err != nil {
+		return before, after, err
+	}
+	u := p.of(before, "")
+	if err := u.clean(); err != nil {
+		return before, after, err
+	}
+	if p.ListID != nil {
+		if _, err := s.List(ctx, sc, u.ListID); err != nil {
+			return before, after, err
+		}
+	}
+	after = before
+	after.ItemName, after.Amount, after.Note, after.ListID = u.Name, u.Amount, u.Note, u.ListID
+	if p.Category != nil {
+		after.Category = nil
+		if name := u.NewCategory.Name; name != "" {
+			after.Category = &Category{Name: name}
+			cats, err := s.Categories(ctx, sc)
+			if err != nil {
+				return before, after, err
+			}
+			for _, c := range cats {
+				if NameKey(c.Name) == NameKey(name) {
+					after.Category = &Category{ID: c.ID, Name: c.Name, Color: c.Color}
+				}
+			}
+		}
+	}
+	if u.Name != before.ItemName {
+		var clash int
+		if err := sc.Read().Get(ctx, &clash, `SELECT count(*) FROM items WHERE household_id = ? AND name_key = ? AND id <> ?`,
+			sc.HouseholdID(), NameKey(u.Name), before.ItemID); err != nil {
+			return before, after, err
+		}
+		if clash > 0 {
+			return before, after, FieldErrors{"name": "groceries.error.itemExists"}
+		}
+	}
+	return before, after, nil
+}
+
+// clean normalises the update in place and returns what is wrong with it.
+func (u *EntryUpdate) clean() error {
 	u.Name = normalizeSpace(u.Name)
 	u.Note = normalizeSpace(u.Note)
 	u.NewCategory.Name = normalizeSpace(u.NewCategory.Name)
@@ -710,11 +812,25 @@ func (s *Service) UpdateEntry(ctx context.Context, sc store.Scoped, id uuid.UUID
 	if u.Icon != "" && u.Icon != IconNone && !catalog.HasIcon(u.Icon) {
 		errs["icon"] = "form.error.choice"
 	}
-	if err := errs.orNil(); err != nil {
-		return err
-	}
+	return errs.orNil()
+}
 
+// lockEntry keeps other transactions from changing an entry until the
+// caller's one ends.
+func lockEntry(ctx context.Context, q store.Querier, sc store.Scoped, id uuid.UUID) error {
+	if q.Dialect() != store.Postgres {
+		return nil // writers take turns
+	}
+	var got uuid.UUID
+	return notFound(q.Get(ctx, &got, `SELECT id FROM list_entries WHERE household_id = ? AND id = ? FOR UPDATE`, sc.HouseholdID(), id))
+}
+
+// editEntry saves what edit makes of an entry and its item's icon override,
+// both read in the same transaction. list is where the entry goes, uuid.Nil
+// when it stays.
+func (s *Service) editEntry(ctx context.Context, sc store.Scoped, id, list uuid.UUID, edit func(before Entry, icon string) (EntryUpdate, error)) error {
 	var before Entry
+	var u EntryUpdate
 	catalogEdited := false
 	err := sc.Tx(ctx, func(ctx context.Context, q store.Querier) error {
 		// The household lock orders the edit against category changes
@@ -723,16 +839,33 @@ func (s *Service) UpdateEntry(ctx context.Context, sc store.Scoped, id uuid.UUID
 		if err := sc.LockHousehold(ctx, q); err != nil {
 			return err
 		}
+		// The list before the entry, as everywhere.
+		if list != uuid.Nil {
+			if err := lockList(ctx, q, sc, list); err != nil {
+				return err
+			}
+		}
+		if err := lockEntry(ctx, q, sc, id); err != nil {
+			return err
+		}
 		var err error
 		if before, err = getEntry(ctx, q.Reader, sc, id); err != nil {
 			return err
 		}
-		if u.ListID != before.ListID {
-			if err := lockList(ctx, q, sc, u.ListID); err != nil {
-				return err
-			}
-		}
 		hh := sc.HouseholdID()
+		var old struct {
+			Icon       *string
+			CatalogKey *string
+		}
+		if err := q.Get(ctx, &old, `SELECT icon, catalog_key FROM items WHERE household_id = ? AND id = ?`, hh, before.ItemID); err != nil {
+			return err
+		}
+		if u, err = edit(before, deref(old.Icon)); err != nil {
+			return err
+		}
+		if u.ListID != before.ListID && u.ListID != list {
+			return ErrNotFound // not checked above
+		}
 		now := s.clock()
 
 		categoryID := u.CategoryID
@@ -785,13 +918,6 @@ func (s *Service) UpdateEntry(ctx context.Context, sc store.Scoped, id uuid.UUID
 		newCategory := uuid.Nil
 		if categoryID != nil {
 			newCategory = *categoryID
-		}
-		var old struct {
-			Icon       *string
-			CatalogKey *string
-		}
-		if err := q.Get(ctx, &old, `SELECT icon, catalog_key FROM items WHERE household_id = ? AND id = ?`, hh, before.ItemID); err != nil {
-			return err
 		}
 		catalogKey := old.CatalogKey
 		if u.Name != before.ItemName {

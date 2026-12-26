@@ -571,9 +571,10 @@ function shown(el) {
   return el.getClientRects().length > 0;
 }
 
-// editing reports whether a key press belongs to a field or an open dialog.
+// editing reports whether a key press belongs to a field, the assistant or
+// an open dialog.
 function editing(e) {
-  if (e.target.closest?.("input, textarea, select, [contenteditable]")) return true;
+  if (e.target.closest?.("input, textarea, select, [contenteditable], #assistant")) return true;
   return document.querySelector("dialog[open]") !== null;
 }
 
@@ -630,7 +631,7 @@ const plan = {
   // outside reports whether a click landed away from anything that acts
   // on the selection.
   outside(e) {
-    return !e.target.closest("[data-sel], .plan-selbar, dialog, #toast, #sheet");
+    return !e.target.closest("[data-sel], .plan-selbar, dialog, #toast, #sheet, #assistant");
   },
 
   // prune drops keys whose items are no longer on the page.

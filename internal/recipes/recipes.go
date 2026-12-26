@@ -31,6 +31,10 @@ const UndoWindow = groceries.UndoWindow
 // FieldErrors.
 var ErrNotFound = errors.New("recipes: not found")
 
+// ErrChanged means the recipe was changed since the writer read it; see
+// Input.IfUpdatedAt.
+var ErrChanged = errors.New("recipes: changed since it was read")
+
 // FieldErrors maps form field names to the message describing what is wrong
 // with them. Fields of repeated rows are named "ingredients.3" or "steps.0".
 type FieldErrors map[string]i18n.Key

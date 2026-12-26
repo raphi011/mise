@@ -181,6 +181,12 @@ func TestHouseholdIsolation(t *testing.T) {
 			if _, ok, _ := s.FindByName(ctx, sc, "Hijacked"); ok {
 				t.Errorf("found other's recipe by name")
 			}
+			if n, err := s.CountUsing(ctx, sc, own.recipe.Ingredients[0].ItemID); err != nil || n != 1 {
+				t.Errorf("CountUsing(own): %d, %v", n, err)
+			}
+			if n, err := s.CountUsing(ctx, sc, other.recipe.Ingredients[0].ItemID); err != nil || n != 0 {
+				t.Errorf("CountUsing(other): %d, %v", n, err)
+			}
 			if got, _ := s.NamesOf(ctx, sc, []uuid.UUID{other.recipe.ID}); len(got) != 0 {
 				t.Errorf("names of other's recipe: %+v", got)
 			}

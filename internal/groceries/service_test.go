@@ -3,6 +3,7 @@ package groceries
 import (
 	"errors"
 	"slices"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -447,6 +448,61 @@ func TestUpdateEntry(t *testing.T) {
 		bogus := store.NewID()
 		if err := e.s.UpdateEntry(ctx, e.sc, tofu.ID, EntryUpdate{Name: "Firm tofu", ListID: other.ID, CategoryID: &bogus}); !isField(err, "category") {
 			t.Errorf("unknown category: %v", err)
+		}
+	})
+}
+
+func TestPatchEntry(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.DB) {
+		ctx := t.Context()
+		e := newEnv(t, db, "home")
+		l, _ := e.s.Start(ctx, e.sc, testDefaults)
+		tofu := e.add(t, l.ID, "tofu").Entry
+		e.add(t, l.ID, "soap")
+		str := func(s string) *string { return &s }
+		if err := e.s.UpdateEntry(ctx, e.sc, tofu.ID, EntryUpdate{Name: "Tofu", ListID: l.ID, Icon: IconNone, NewCategory: NewCategory{Name: "Fridge"}}); err != nil {
+			t.Fatal(err)
+		}
+
+		before, after, err := e.s.PreviewPatch(ctx, e.sc, tofu.ID, EntryPatch{Name: str(" Firm  tofu "), Category: str("fridge")})
+		if err != nil || before.ItemName != "Tofu" || after.ItemName != "Firm tofu" || after.Category.ID != before.Category.ID {
+			t.Errorf("preview %+v -> %+v, %v", before, after, err)
+		}
+		if _, after, err := e.s.PreviewPatch(ctx, e.sc, tofu.ID, EntryPatch{Category: str("Asian")}); err != nil || after.Category.Name != "Asian" || after.Category.ID != uuid.Nil {
+			t.Errorf("preview of a new category %+v, %v", after, err)
+		}
+		for _, p := range []EntryPatch{{Name: str("SOAP")}, {Name: str(" ")}} {
+			if _, _, err := e.s.PreviewPatch(ctx, e.sc, tofu.ID, p); !isField(err, "name") {
+				t.Errorf("preview of %q: %v", *p.Name, err)
+			}
+			if err := e.s.PatchEntry(ctx, e.sc, tofu.ID, p); !isField(err, "name") {
+				t.Errorf("patch with %q: %v", *p.Name, err)
+			}
+		}
+		if got, _ := e.s.Entry(ctx, e.sc, tofu.ID); got.ItemName != "Tofu" || got.Note != "" {
+			t.Errorf("a preview changed the entry: %+v", got)
+		}
+
+		// Changes to different fields at the same time all stay.
+		for i := range 10 {
+			amount := ParseAmount(strconv.Itoa(i+1)+" kg", language.English)
+			note, name := "note "+strconv.Itoa(i), "Tofu "+strconv.Itoa(i)
+			var wg sync.WaitGroup
+			for _, p := range []EntryPatch{{Amount: &amount}, {Note: &note}, {Name: &name}} {
+				wg.Go(func() {
+					if err := e.s.PatchEntry(ctx, e.sc, tofu.ID, p); err != nil {
+						t.Error(err)
+					}
+				})
+			}
+			wg.Wait()
+			got, err := e.s.Entry(ctx, e.sc, tofu.ID)
+			if err != nil || got.Amount.Text != amount.Text || got.Note != note || got.ItemName != name || got.Category == nil {
+				t.Fatalf("round %d: %+v, %v", i, got, err)
+			}
+			if icon, _ := e.s.ItemIcon(ctx, e.sc, tofu.ItemID); icon != IconNone {
+				t.Fatalf("icon %q", icon)
+			}
 		}
 	})
 }

@@ -167,12 +167,14 @@ type recipeIn struct {
 	Ingredients []ingredientIn `json:"ingredients"`
 	Steps       []stepIn       `json:"steps"`
 	Links       []uuid.UUID    `json:"links"`
+	// ifUpdatedAt is recipes.Input.IfUpdatedAt.
+	ifUpdatedAt *time.Time
 }
 
 func (in recipeIn) input(lang language.Tag) recipes.Input {
 	out := recipes.Input{
 		Name: in.Name, Description: in.Description, PrepMin: in.PrepMin, CookMin: in.CookMin, Servings: in.Servings,
-		SourceURL: in.SourceURL, Notes: in.Notes, Tags: in.Tags, Links: in.Links, KeepPhoto: true,
+		SourceURL: in.SourceURL, Notes: in.Notes, Tags: in.Tags, Links: in.Links, KeepPhoto: true, IfUpdatedAt: in.ifUpdatedAt,
 	}
 	for _, i := range in.Ingredients {
 		var row recipes.IngredientInput

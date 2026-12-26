@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/starfederation/datastar-go/datastar"
 
+	"github.com/raphi011/mise/internal/assistant"
 	"github.com/raphi011/mise/internal/auth"
 	"github.com/raphi011/mise/internal/catalog"
 	"github.com/raphi011/mise/internal/groceries"
@@ -154,7 +155,9 @@ func (s *Server) renderList(w http.ResponseWriter, r *http.Request, status int, 
 		return
 	}
 	v.AddForm = add
-	s.render(w, r, status, ui.Groceries(s.page(r, i18n.T(ctx, "page.groceries.title"), ui.NavGroceries), v))
+	p := s.page(r, i18n.T(ctx, "page.groceries.title"), ui.NavGroceries)
+	assistantAbout(&p, assistant.RefList, v.List.ID, v.List.Name)
+	s.render(w, r, status, ui.Groceries(p, v))
 }
 
 // groceriesTarget parses the {id} path value and the scope.
@@ -724,6 +727,8 @@ func (s *Server) liveStream(w http.ResponseWriter, r *http.Request) {
 		s.searchWebLive(w, r, sc, id)
 	case "discover-preview":
 		s.discoverPreviewLive(w, r, sc, id)
+	case "assistant":
+		s.assistantLive(w, r, sc, id)
 	default:
 		s.notFound(w, r)
 	}

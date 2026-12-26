@@ -11,11 +11,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/starfederation/datastar-go/datastar"
 
 	"github.com/raphi011/mise/internal/ai"
+	"github.com/raphi011/mise/internal/assistant"
 	"github.com/raphi011/mise/internal/groceries"
 	"github.com/raphi011/mise/internal/i18n"
 	"github.com/raphi011/mise/internal/images"
@@ -54,11 +56,14 @@ type editorState struct {
 	rows   []ui.IngredientRow
 	steps  []ui.StepRow
 	action string
+	// changed is the recipe's version when someone else changed it since
+	// the editor was opened.
+	changed string
 	// photoErr is the message key of a rejected photo.
 	photoErr i18n.Key
 }
 
-var editorFields = []string{"name", "description", "prep_min", "cook_min", "servings", "source_url", "notes", "new_tags", "ing_new", "link_new", "photo"}
+var editorFields = []string{"name", "description", "prep_min", "cook_min", "servings", "source_url", "notes", "new_tags", "ing_new", "link_new", "photo", "updated_at"}
 
 // readEditor reads the editor's multipart form. The photo file is the last
 // field, so a photo over the limit still leaves every other field read; it
@@ -392,7 +397,7 @@ func (s *Server) recipeEditView(ctx context.Context, sc store.Scoped, id string,
 	for _, name := range editorFields {
 		f.Values[name] = st.vals.Get(name)
 	}
-	v := ui.RecipeEditView{ID: id, Form: f, Photo: st.vals.Get("photo"), Rows: st.rows, Steps: st.steps}
+	v := ui.RecipeEditView{ID: id, Form: f, Photo: st.vals.Get("photo"), Rows: st.rows, Steps: st.steps, Changed: st.changed}
 	if id != "" {
 		_, slug, err := s.recipes.Resolve(ctx, sc, id)
 		if err != nil {
@@ -476,6 +481,17 @@ func (s *Server) renderEditor(w http.ResponseWriter, r *http.Request, status int
 	p.BackHref, p.BackLabel = v.Cancel(), i18n.T(ctx, "recipes.edit.cancel")
 	p.Bar = true
 	p.Actions = ui.RecipeEditActions(v)
+	if p.Assistant != nil && id != "" {
+		// By its saved name, not the one being typed.
+		names, err := s.recipes.NamesOf(ctx, sc, parseIDs([]string{id}))
+		if err != nil {
+			s.serverError(w, r, err)
+			return
+		}
+		for _, n := range names {
+			assistantAbout(&p, assistant.RefRecipe, id, n.Name)
+		}
+	}
 	s.render(w, r, status, ui.RecipeEdit(p, v))
 }
 
@@ -568,6 +584,7 @@ func (s *Server) editRecipePage(w http.ResponseWriter, r *http.Request) {
 	st := editorState{vals: url.Values{
 		"name": {rec.Name}, "description": {rec.Description}, "servings": {strconv.Itoa(rec.Servings)},
 		"source_url": {rec.SourceURL}, "notes": {rec.Notes}, "photo": {rec.Photo},
+		"updated_at": {recipeVersion(rec)},
 	}}
 	for field, m := range map[string]*int{"prep_min": rec.PrepMin, "cook_min": rec.CookMin} {
 		if m != nil {
@@ -594,6 +611,14 @@ func (s *Server) editRecipePage(w http.ResponseWriter, r *http.Request) {
 	}
 	s.renderEditor(w, r, http.StatusOK, sc, recipeID.String(), st, ui.Form{})
 }
+
+// recipeVersion is the version of a recipe an editor was opened with. A
+// save is refused once the recipe has another.
+func recipeVersion(rec recipes.Recipe) string { return rec.UpdatedAt.UTC().Format(time.RFC3339Nano) }
+
+// verbOverwrite is the editor action that saves over someone else's change:
+// "overwrite:" and the version the member was told about.
+const verbOverwrite = "overwrite"
 
 func (s *Server) createRecipe(w http.ResponseWriter, r *http.Request) {
 	sc, err := s.db.Scope(r.Context())
@@ -629,6 +654,9 @@ func (s *Server) saveRecipe(w http.ResponseWriter, r *http.Request, sc store.Sco
 	if err != nil {
 		s.serverError(w, r, err)
 		return
+	}
+	if verb, version, _ := strings.Cut(st.action, ":"); verb == verbOverwrite {
+		st.vals.Set("updated_at", version)
 	}
 	f := ui.Form{Errors: map[string]string{}}
 	if len(st.photoErr) > 0 {
@@ -697,7 +725,26 @@ func (s *Server) saveRecipe(w http.ResponseWriter, r *http.Request, sc store.Sco
 	case recipeID == uuid.Nil:
 		recipeID, err = s.recipes.Create(ctx, sc, user, in)
 	default:
+		// Forms from before the field existed save unchecked.
+		if version := st.vals.Get("updated_at"); version != "" {
+			at, err := time.Parse(time.RFC3339Nano, version)
+			if err != nil {
+				http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
+				return
+			}
+			in.IfUpdatedAt = &at
+		}
 		err = s.recipes.Update(ctx, sc, recipeID, user, in)
+	}
+	if errors.Is(err, recipes.ErrChanged) {
+		// The form keeps its old version: only the button that says so saves
+		// over the change, and only over this one.
+		var rec recipes.Recipe
+		if rec, err = s.recipes.Get(ctx, sc, recipeID, user); err == nil {
+			st.changed = recipeVersion(rec)
+			s.renderEditor(w, r, http.StatusConflict, sc, idStr, st, f)
+			return
+		}
 	}
 	if f, ok := withErrors(ctx, f, err); ok {
 		s.editorErrors(w, r, sc, idStr, st, rowOf, f)

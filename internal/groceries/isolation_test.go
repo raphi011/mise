@@ -188,6 +188,13 @@ func TestHouseholdIsolation(t *testing.T) {
 			_, err = s.RestoreCart(ctx, sc, other.list.ID, other.cleared.At)
 			notFound("RestoreCart(other)", err)
 			notFound("UpdateEntry(other)", s.UpdateEntry(ctx, sc, other.open.ID, EntryUpdate{Name: "x", ListID: other.list.ID}))
+			note := "x"
+			notFound("PatchEntry(other)", s.PatchEntry(ctx, sc, other.open.ID, EntryPatch{Note: &note}))
+			notFound("PatchEntry(to other list)", s.PatchEntry(ctx, sc, own.open.ID, EntryPatch{ListID: &other.list.ID}))
+			_, _, err = s.PreviewPatch(ctx, sc, other.open.ID, EntryPatch{Note: &note})
+			notFound("PreviewPatch(other)", err)
+			_, _, err = s.PreviewPatch(ctx, sc, own.open.ID, EntryPatch{ListID: &other.list.ID})
+			notFound("PreviewPatch(to other list)", err)
 			notFound("UpdateEntry(to other list)", s.UpdateEntry(ctx, sc, own.open.ID, EntryUpdate{Name: "Lemons", ListID: other.list.ID}))
 			otherCat := other.cat.ID
 			if err := s.UpdateEntry(ctx, sc, own.open.ID, EntryUpdate{Name: "Lemons", ListID: own.list.ID, CategoryID: &otherCat}); !isField(err, "category") {

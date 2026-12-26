@@ -23,8 +23,8 @@ import (
 var (
 	// ErrRefused means the provider declined the request.
 	ErrRefused = errors.New("ai: the model declined the request")
-	// ErrLimit means the import ran out of turns or output tokens.
-	ErrLimit = errors.New("ai: the import hit its limits")
+	// ErrLimit means the run ran out of turns or output tokens.
+	ErrLimit = errors.New("ai: ran out of turns or tokens")
 )
 
 // Tool loop limits.

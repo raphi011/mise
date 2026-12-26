@@ -33,6 +33,14 @@ type Request struct {
 	Tools    []Tool
 	// MaxTokens caps the reply.
 	MaxTokens int
+	// OnText, when set, streams the reply: it gets the text as it arrives,
+	// in order, from the goroutine that called Chat. The deltas add up to
+	// the response's Message.Text. A provider that can't stream may leave
+	// it uncalled.
+	OnText func(delta string)
+	// Cache asks the provider to cache the prompt so far, for
+	// conversations that send it again with more turns.
+	Cache bool
 }
 
 // Message is one turn of the conversation.
@@ -64,18 +72,28 @@ type ToolResult struct {
 	IsError bool
 }
 
-// Tool describes a tool to the model. Every tool is strict: Properties
-// and Required form a JSON Schema object without additional properties;
-// nested objects must say so themselves.
+// Tool describes a tool to the model. Without a Schema the tool is
+// strict: Properties and Required form a JSON Schema object without
+// additional properties; nested objects must say so themselves.
 type Tool struct {
 	Name        string
 	Description string
 	Properties  map[string]any
 	Required    []string
+	// Schema is the whole input schema, sent as is. Such a tool is not
+	// strict, since strict tools can't have optional properties; whoever
+	// runs it checks the input.
+	Schema map[string]any
 }
+
+// strict reports whether the provider should enforce the tool's schema.
+func (t Tool) strict() bool { return t.Schema == nil }
 
 // schema returns the tool's input schema as a JSON Schema object.
 func (t Tool) schema() map[string]any {
+	if t.Schema != nil {
+		return t.Schema
+	}
 	props := t.Properties
 	if props == nil {
 		props = map[string]any{}
@@ -110,8 +128,10 @@ type Response struct {
 	Usage   Usage
 }
 
-// Usage counts tokens of one call.
+// Usage counts tokens of one call. It is zero when the server reports
+// none.
 type Usage struct {
+	// InputTokens is the whole prompt, cached parts included.
 	InputTokens  int
 	OutputTokens int
 }
@@ -145,6 +165,9 @@ func providerError(ctx context.Context, err error, status int, message string) e
 	}
 	return &ProviderError{Status: status, Message: message}
 }
+
+// errStreamCut means a streamed reply stopped before its end.
+var errStreamCut = &ProviderError{Message: "the response ended early"}
 
 // testRequest is the connection test: one short reply, with a tool so a
 // local model without tool support fails the test.

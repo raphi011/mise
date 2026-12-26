@@ -182,6 +182,7 @@ type gate func(w http.ResponseWriter, r *http.Request, mise http.Handler)
 // site is a server with what may stand between it and the browser.
 type site struct {
 	*httptest.Server
+	mise *Server
 	db   *store.DB
 	gate atomic.Pointer[gate]
 	mu   sync.Mutex
@@ -193,6 +194,7 @@ func newSite(t *testing.T) *site {
 	st := &site{db: storetest.SQLite(t)}
 	s := newServer(t, config.Config{}, st.db, slog.New(slog.DiscardHandler))
 	mise := s.Handler()
+	st.mise = s
 	st.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		st.mu.Lock()
 		st.log = append(st.log, r.Method+" "+r.URL.RequestURI())

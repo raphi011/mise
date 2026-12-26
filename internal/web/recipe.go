@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/starfederation/datastar-go/datastar"
 
+	"github.com/raphi011/mise/internal/assistant"
 	"github.com/raphi011/mise/internal/auth"
 	"github.com/raphi011/mise/internal/groceries"
 	"github.com/raphi011/mise/internal/i18n"
@@ -318,6 +319,7 @@ func (s *Server) recipePage(w http.ResponseWriter, r *http.Request) {
 	p := s.page(r, v.Name, ui.NavRecipes)
 	p.BackHref, p.BackLabel = "/recipes", i18n.T(ctx, "recipes.back")
 	p.Actions = ui.RecipeActions(v)
+	assistantAbout(&p, assistant.RefRecipe, v.ID, v.Name)
 	s.render(w, r, http.StatusOK, ui.RecipePage(p, v))
 }
 
@@ -746,6 +748,8 @@ func (s *Server) recipeLive(w http.ResponseWriter, r *http.Request, sc store.Sco
 	}
 	var sig struct {
 		Servings float64 `json:"servings"`
+		Base     int     `json:"base"`
+		Own      bool    `json:"own"`
 		NutOpen  bool    `json:"nutOpen"`
 	}
 	if isDatastar(r) {
@@ -763,9 +767,27 @@ func (s *Server) recipeLive(w http.ResponseWriter, r *http.Request, sc store.Sco
 			if err != nil {
 				return err
 			}
+			// When the recipe's own servings change, the page follows unless
+			// the viewer had chosen others.
+			rebased := !v.Gone && sig.Base > 0 && v.Base != sig.Base
+			if rebased {
+				if !sig.Own && sig.Servings == float64(sig.Base) {
+					sig.Servings = float64(v.Base)
+					if v, err = s.recipeView(ctx, sc, id, recipeID, sig.Servings); err != nil {
+						return err
+					}
+				}
+				sig.Base = v.Base
+			}
 			list = v.ListID
 			if err := sse.PatchElementTempl(ui.RecipeRegion(v)); err != nil {
 				return err
+			}
+			if rebased {
+				// New servings reopen the stream, which renders the same again.
+				if err := sse.MarshalAndPatchSignals(map[string]any{"servings": sig.Servings, "base": sig.Base}); err != nil {
+					return err
+				}
 			}
 			if v.Gone {
 				return nutritionPatch(sse, v, sig.NutOpen)

@@ -14,6 +14,7 @@ import (
 	"golang.org/x/text/language"
 
 	"github.com/raphi011/mise/internal/ai"
+	"github.com/raphi011/mise/internal/assistant"
 	"github.com/raphi011/mise/internal/auth"
 	"github.com/raphi011/mise/internal/groceries"
 	"github.com/raphi011/mise/internal/images"
@@ -373,6 +374,38 @@ func TestSweepImports(t *testing.T) {
 		var ids []uuid.UUID
 		if err := db.System().Read().Select(ctx, &ids, `SELECT id FROM import_jobs`); err != nil || len(ids) != len(keep) {
 			t.Errorf("imports left: %v, %v (want %v)", ids, err, keep)
+		}
+	})
+}
+
+func TestSweepAssistantTurns(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.DB) {
+		ctx := t.Context()
+		now := time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC)
+		hh := storetest.NewHousehold(t, db, "home")
+		insert := func(created time.Time) uuid.UUID {
+			t.Helper()
+			id := store.NewID()
+			err := db.System().Tx(ctx, func(ctx context.Context, q store.Querier) error {
+				_, err := q.Exec(ctx, `INSERT INTO assistant_turns (id, household_id, user_id, text, refs, status, reply, steps, actions,
+					input_tokens, output_tokens, created_at, updated_at) VALUES (?, ?, ?, 'hi', '[]', 'done', '', '[]', '[]', 0, 0, ?, ?)`,
+					id, hh.ID, hh.Member, store.T(created), store.T(created))
+				return err
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return id
+		}
+		insert(now.Add(-assistant.Retention - time.Minute))
+		keep := insert(now.Add(-assistant.Retention + time.Minute))
+		s := NewSweeper(db, slog.New(slog.DiscardHandler), func() time.Time { return now }, 0)
+		if got, err := s.Sweep(ctx); err != nil || got != (Swept{Turns: 1}) {
+			t.Fatalf("sweep: %+v, %v", got, err)
+		}
+		var ids []uuid.UUID
+		if err := db.System().Read().Select(ctx, &ids, `SELECT id FROM assistant_turns`); err != nil || len(ids) != 1 || ids[0] != keep {
+			t.Errorf("turns left: %v, %v (want %v)", ids, err, keep)
 		}
 	})
 }

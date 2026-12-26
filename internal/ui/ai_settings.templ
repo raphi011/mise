@@ -6,7 +6,7 @@ import (
 	"github.com/raphi011/mise/internal/i18n"
 )
 
-// AISettingsView is Settings › AI import (admins).
+// AISettingsView is Settings › AI (admins).
 type AISettingsView struct {
 	// Form holds the submitted or stored values; checkboxes are "on" when
 	// set. The API key is never part of it.
@@ -29,14 +29,9 @@ templ AISettings(p Page, v AISettingsView) {
 		<form class="stack" method="post" action="/settings/ai" novalidate>
 			@notice(v.Notice)
 			@formAlert(v.Form)
-			<div class="card">
-				<label class="toggle-row">
-					<span class="toggle-row__text">
-						<span class="toggle-row__title">{ i18n.T(ctx, "ai.settings.enabled") }</span>
-						<span class="muted">{ i18n.T(ctx, "ai.settings.enabledNote") }</span>
-					</span>
-					<input type="checkbox" role="switch" name="enabled" checked?={ v.Form.Value("enabled") != "" }/>
-				</label>
+			<div class="card toggle-rows">
+				@toolSwitch(v.Form, "enabled", "ai.settings.enabled", "ai.settings.enabledNote")
+				@toolSwitch(v.Form, "allow_assistant", "ai.settings.assistant", "ai.settings.assistantNote")
 			</div>
 			<section class="stack" aria-labelledby="ai-connection-title">
 				<div class="settings-section__head">

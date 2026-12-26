@@ -1,0 +1,765 @@
+// The chat assistant: the panel, references with @, and sending. Without
+// this script the button is a link to /assistant, where the same form posts
+// the plain way.
+//
+// The conversation itself comes from the server, over a live stream that is
+// open while the panel is (or while an answer comes in). What this script
+// keeps for the next page (open or not, the draft and its references) stays
+// in this tab's sessionStorage, for this viewer only.
+
+const root = document.documentElement;
+const viewer = root.dataset.viewer ?? "";
+const KEY = "mise.assistant";
+
+function load() {
+  try {
+    const v = JSON.parse(sessionStorage.getItem(KEY) || "null");
+    if (v && v.viewer === viewer) return v;
+    sessionStorage.removeItem(KEY); // someone else's
+  } catch {
+    // No storage: the panel starts closed and empty on every page.
+  }
+  return {};
+}
+
+// refs are the picked @names in the draft, as {value, at}: at is where the
+// name's @ is. removed are the keys of what pages are about that the member
+// took off, for as long as the conversation lasts, dropped those of other
+// references taken off this message. pending is the last message sent
+// without an answer yet, as {id, text, refs}.
+const state = { viewer, open: false, busy: false, news: false, draft: "", refs: [], removed: [], dropped: [], pending: null, ...load() };
+state.refs = state.refs.filter((m) => typeof m === "object");
+
+function save() {
+  try {
+    sessionStorage.setItem(KEY, JSON.stringify(state));
+  } catch {
+    // Not kept.
+  }
+}
+
+// newID is a random UUID. crypto.randomUUID needs HTTPS.
+function newID() {
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const hex = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+  return hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
+}
+
+// A reference is {value, kind, label}; value is what the form sends:
+// "kind:id:label".
+function parseRef(value) {
+  const [kind, id, ...label] = value.split(":");
+  return { value, key: `${kind}:${id}`, kind, label: label.join(":") };
+}
+
+// stands reports whether a picked name is still where it was put.
+function stands(m, text) {
+  const { label } = parseRef(m.value);
+  return text.startsWith(`@${label}`, m.at) && !/^[\p{L}\p{N}]/u.test(text.slice(m.at + 1 + label.length));
+}
+
+// carried moves the picked names along with a change of the text that ended
+// at caret, and leaves out those it broke.
+function carried(marks, old, text, caret) {
+  const rest = text.slice(caret);
+  const tail = old.endsWith(rest) ? rest.length : 0;
+  const max = Math.min(old.length, text.length) - tail;
+  let head = 0;
+  while (head < max && old[head] === text[head]) head++;
+  return marks
+    .filter((m) => m.at < head || m.at >= old.length - tail)
+    .map((m) => (m.at < head ? m : { ...m, at: m.at + text.length - old.length }))
+    .filter((m) => stands(m, text));
+}
+
+function setup(box) {
+  const $ = (sel) => box.querySelector(sel);
+  const dock = box.dataset.assistant === "dock";
+  const opener = $("#assistant-open");
+  const panel = $("#assistant-panel");
+  const scroller = $("[data-assistant-scroll]") ?? document.scrollingElement;
+  const form = $("#assistant-form");
+  const field = $("#assistant-text");
+  const id = form.elements.id;
+  const chips = $("[data-assistant-refs]");
+  const list = $("#assistant-options");
+  const listBox = $("#assistant-suggest");
+  const status = $("[data-assistant-status]");
+  const send = $("[data-assistant-send]");
+  const log = () => $("#assistant-log");
+  const word = (key, vars = {}) => Object.entries(vars).reduce((s, [k, v]) => s.replace(`{${k}}`, () => v), box.dataset[`${key}Text`]);
+  const touch = matchMedia("(pointer: coarse)");
+  const phone = matchMedia("(max-width: 767px)");
+
+  const isOpen = () => !dock || state.open;
+  const say = (text) => (status.textContent = text);
+
+  // ---- The stream ----
+
+  let stream = null;
+  let retries = 0;
+  let retryTimer = 0;
+  let signedOut = false;
+
+  // follow keeps the stream open while there is something to follow.
+  function follow() {
+    const want = (isOpen() || state.busy) && !signedOut;
+    if (want && !stream) {
+      stream = $("[data-assistant-stream]").content.firstElementChild.cloneNode(true);
+      box.append(stream);
+    } else if (!want && stream) {
+      stream.remove();
+      stream = null;
+    }
+  }
+
+  // The server ends streams when it restarts and when a session has too
+  // many. Datastar only opens those that broke again.
+  function ended() {
+    stream?.remove();
+    stream = null;
+    clearTimeout(retryTimer);
+    if (document.hidden || retries >= 6) return;
+    retryTimer = setTimeout(follow, 1000 * 2 ** retries++);
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && !stream) {
+      retries = 0;
+      signedOut = false; // signed in elsewhere, perhaps
+      follow();
+    }
+  });
+
+  // ---- The log ----
+
+  let stick = true; // at the end, so new text scrolls into view
+  let running = null;
+
+  const atEnd = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 60;
+  const toEnd = () => (scroller.scrollTop = scroller.scrollHeight);
+  (dock ? scroller : window).addEventListener("scroll", () => (stick = atEnd()), { passive: true });
+
+  // changed runs after every patch of the log.
+  function changed() {
+    if (log().hasAttribute("data-loading")) return;
+    arrived();
+    const now = log().dataset.running ?? null;
+    if (now !== running) {
+      const before = running;
+      running = now;
+      if (now) {
+        say(word("working"));
+      } else if (before) {
+        // The answer is read out once, when it is complete.
+        const turn = document.getElementById(`turn-${before}`);
+        const parts = [...(turn?.querySelectorAll("[data-turn-reply], .turn__stopped, [data-turn-failure] p, .turn-actions__title") ?? [])];
+        say(parts.map((p) => p.textContent.trim()).join(" "));
+        if (!isOpen() && turn) news();
+      }
+    } else if (state.busy && !now && !isOpen()) {
+      news(); // it finished between two pages
+    }
+    if (state.busy !== Boolean(now)) {
+      state.busy = Boolean(now);
+      save();
+    }
+    box.classList.toggle("assistant--busy", state.busy);
+    if (stick && isOpen()) toEnd();
+    follow();
+  }
+
+  // news marks the button when an answer came in while the panel is closed.
+  function news() {
+    state.news = true;
+    save();
+    box.classList.add("assistant--news");
+    opener.setAttribute("aria-label", word("new"));
+  }
+
+  new MutationObserver(changed).observe(dock ? scroller : box, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+    attributes: true,
+    attributeFilter: ["data-running", "data-loading"],
+  });
+
+  // ---- References ----
+
+  const current = box.dataset.current ? parseRef(box.dataset.current) : null;
+
+  // refs are the message's references: what the page is about, unless it
+  // was removed here, and those picked with @.
+  const refs = () => {
+    const all = state.refs.map((m) => parseRef(m.value));
+    if (current && !state.removed.includes(current.key)) all.unshift(current);
+    return all.filter((r, i) => all.findIndex((o) => o.key === r.key) === i);
+  };
+
+  const icon = (kind) => ($(`[data-ref-icon="${kind}"]`) ?? $('[data-ref-icon="recipe"]')).content.cloneNode(true);
+
+  function drawChips() {
+    chips.replaceChildren(
+      ...refs().map((ref) => {
+        const li = $("[data-assistant-chip]").content.firstElementChild.cloneNode(true);
+        li.querySelector("input").value = ref.value;
+        li.querySelector(".ref-chip__icon").append(icon(ref.kind));
+        li.querySelector(".ref-chip__name").textContent = `@${ref.label}`;
+        const remove = li.querySelector("button");
+        remove.setAttribute("aria-label", word("remove", { name: ref.label }));
+        remove.addEventListener("click", () => {
+          drop(ref);
+          field.focus();
+        });
+        return li;
+      }),
+      // The server leaves these out even where the text still names them.
+      ...[...state.removed, ...state.dropped].map((key) => {
+        const li = document.createElement("li");
+        li.hidden = true;
+        const input = document.createElement("input");
+        Object.assign(input, { type: "hidden", name: "removed", value: `${key}:` });
+        li.append(input);
+        return li;
+      }),
+    );
+  }
+
+  // edit replaces part of the text, and moves the picked names along. mark
+  // is a name picked with it.
+  function edit(from, to, text, how, mark) {
+    const by = text.length - (to - from);
+    const marks = state.refs.filter((m) => m.at < from || m.at >= to).map((m) => (m.at < from ? m : { ...m, at: m.at + by }));
+    if (mark) marks.push(mark);
+    field.setRangeText(text, from, to, how);
+    state.refs = marks.filter((m) => stands(m, field.value)).sort((a, b) => a.at - b.at);
+    state.draft = field.value;
+    save();
+    size();
+    drawChips();
+  }
+
+  // drop removes a reference. Its name stays in the text as a plain word.
+  function drop(ref) {
+    if (ref.key === current?.key) state.removed.push(ref.key);
+    else state.dropped.push(ref.key);
+    const mine = state.refs.filter((m) => parseRef(m.value).key === ref.key);
+    for (const m of mine.reverse()) edit(m.at, m.at + 1, "", "preserve");
+    save();
+    drawChips();
+  }
+
+  function pick(ref) {
+    state.removed = state.removed.filter((k) => k !== ref.key);
+    state.dropped = state.dropped.filter((k) => k !== ref.key);
+    const from = token.start;
+    const to = field.selectionStart;
+    const space = /^\s/.test(field.value.slice(to));
+    closeList();
+    edit(from, to, `@${ref.label}${space ? "" : " "}`, "end", { value: ref.value, at: from });
+    field.focus();
+    // Past the space, where the next word goes.
+    if (space) field.setSelectionRange(field.selectionEnd + 1, field.selectionEnd + 1);
+  }
+
+  // ---- Suggestions ----
+
+  let token = null; // the @ being typed: {start, query}
+  let options = [];
+  let active = -1;
+  let asked = 0;
+  let askTimer = 0;
+  // fresh is set when options are the answer to what is typed now. Until
+  // then the old ones that still fit show, and Enter waits in entered.
+  let fresh = false;
+  let entered = "";
+  let moved = false; // the member chose with the arrows
+
+  // tokenAt finds the @ before the caret. Names have spaces, so a search
+  // goes on past them; it ends when nothing matches.
+  function tokenAt() {
+    if (field.selectionStart !== field.selectionEnd) return null;
+    const text = field.value.slice(0, field.selectionStart);
+    const m = /(^|[\s([{"'„“])@([^\n@]{0,60})$/.exec(text);
+    if (!m || /^\s/.test(m[2])) return null;
+    const start = text.length - m[2].length - 1;
+    if (state.refs.some((r) => r.at === start)) return null; // picked already
+    return { start, query: m[2] };
+  }
+
+  function suggest() {
+    const next = tokenAt();
+    if (!next || (dead && dead.start === next.start && next.query.startsWith(dead.query))) {
+      closeList();
+      if (!next) dead = null;
+      return;
+    }
+    dead = null;
+    if (token && next.start === token.start && next.query === token.query) return;
+    token = next;
+    fresh = false;
+    entered = "";
+    const query = next.query.toLowerCase();
+    const at = options[active]?.key;
+    options = options.filter((o) => o.label.toLowerCase().includes(query));
+    if (options.length > 0) {
+      active = Math.max(0, options.findIndex((o) => o.key === at));
+      drawList();
+    } else {
+      hideList();
+    }
+    clearTimeout(askTimer);
+    askTimer = setTimeout(ask, next.query === "" ? 0 : 120);
+  }
+
+  // dead is a search without results, or one closed with Escape: typing on
+  // is just text.
+  let dead = null;
+
+  async function ask() {
+    const mine = ++asked;
+    const t = token;
+    if (!t) return;
+    let found = [];
+    let failed = true;
+    try {
+      const res = await fetch(`/assistant/refs?q=${encodeURIComponent(t.query)}`, {
+        headers: { Accept: "application/json", "Datastar-Request": "true" }, // so signed out is a status, not a page
+        signal: AbortSignal.timeout?.(5000),
+      });
+      if (res.status === 401) signIn();
+      if (res.ok) {
+        found = await res.json();
+        failed = false;
+      }
+    } catch {
+      // No connection: no suggestions.
+    }
+    if (mine !== asked || token !== t) return;
+    const key = entered;
+    found = found.map((f) => ({ ...parseRef(f.value), detail: f.detail }));
+    // What the page is about can be put back after it was removed.
+    if (current && t.query === "" && !refs().some((r) => r.key === current.key)) {
+      found = [found.find((f) => f.key === current.key) ?? current, ...found.filter((f) => f.key !== current.key)];
+    }
+    if (found.length === 0) {
+      dead = t;
+      closeList();
+      say(word("none"));
+      // Enter was not for a suggestion then.
+      if (key === "Enter" && !failed) enter();
+      return;
+    }
+    const at = options[active]?.key;
+    options = found;
+    fresh = true;
+    active = moved ? Math.max(0, options.findIndex((o) => o.key === at)) : 0;
+    if (key) {
+      pick(options[active]);
+      return;
+    }
+    drawList();
+    say(word("found", { n: String(found.length) }));
+  }
+
+  function drawList() {
+    list.replaceChildren(
+      ...options.map((ref, i) => {
+        const li = $("[data-assistant-option]").content.firstElementChild.cloneNode(true);
+        li.id = `assistant-option-${i}`;
+        li.querySelector(".assistant__option-icon").append(icon(ref.kind));
+        li.querySelector(".suggest__name").textContent = ref.label;
+        li.querySelector(".suggest__detail").textContent = ref.detail ?? "";
+        return li;
+      }),
+    );
+    listBox.hidden = false;
+    highlight();
+  }
+
+  function highlight() {
+    [...list.children].forEach((li, i) => {
+      li.setAttribute("aria-selected", String(i === active));
+      if (i === active) li.scrollIntoView({ block: "nearest" });
+    });
+    field.setAttribute("aria-activedescendant", `assistant-option-${active}`);
+  }
+
+  function closeList() {
+    clearTimeout(askTimer);
+    asked++;
+    token = null;
+    options = [];
+    entered = "";
+    moved = false;
+    hideList();
+  }
+
+  function hideList() {
+    listBox.hidden = true;
+    list.replaceChildren();
+    field.removeAttribute("aria-activedescendant");
+  }
+
+  // The field keeps the focus, and with it the caret.
+  listBox.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse") e.preventDefault();
+  });
+  listBox.addEventListener("mousedown", (e) => e.preventDefault());
+  listBox.addEventListener("click", (e) => {
+    const i = [...list.children].indexOf(e.target.closest("[role=option]"));
+    if (i >= 0) pick(options[i]);
+  });
+
+  // ---- The field ----
+
+  function size() {
+    field.style.height = "auto";
+    if (field.value) field.style.height = `${field.scrollHeight}px`;
+    send.disabled = field.value.trim() === "";
+  }
+
+  // typed runs after every change of the text by the member.
+  function typed() {
+    size();
+    if (state.draft === field.value) return;
+    const before = state.refs.length;
+    state.refs = carried(state.refs, state.draft, field.value, field.selectionEnd);
+    state.draft = field.value;
+    save();
+    if (state.refs.length !== before) drawChips();
+  }
+
+  field.addEventListener("input", (e) => {
+    typed();
+    // The space added after a picked name gives way to punctuation.
+    const at = field.selectionStart;
+    const ends = (m) => m.at + 1 + parseRef(m.value).label.length;
+    if (e.inputType === "insertText" && /^[.,;:!?)]$/.test(e.data ?? "") && field.value[at - 2] === " " && state.refs.some((m) => ends(m) === at - 2)) {
+      edit(at - 2, at, e.data, "end");
+    }
+    suggest();
+  });
+  field.addEventListener("click", suggest);
+  field.addEventListener("keyup", (e) => {
+    if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) suggest();
+  });
+  field.addEventListener("blur", closeList);
+
+  field.addEventListener("keydown", (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (options.length > 0) {
+      const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+      if (step) {
+        e.preventDefault();
+        moved = true;
+        active = (active + step + options.length) % options.length;
+        highlight();
+        return;
+      }
+      if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey) {
+        e.preventDefault();
+        if (fresh) pick(options[active]);
+        else entered = e.key;
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        dead = token;
+        closeList();
+        return;
+      }
+    }
+    if (e.key !== "Enter" || e.shiftKey) return;
+    if (token && !fresh) {
+      // Suggestions are on their way: what they are decides.
+      e.preventDefault();
+      entered = e.key;
+      return;
+    }
+    if (touch.matches) return; // a new line
+    e.preventDefault();
+    form.requestSubmit();
+  });
+
+  // enter is what Enter does in plain text. On a phone's keyboard it is the
+  // only way to a new line.
+  function enter() {
+    if (touch.matches) edit(field.selectionStart, field.selectionEnd, "\n", "end");
+    else form.requestSubmit();
+  }
+
+  $("[data-assistant-at]").addEventListener("click", () => {
+    const at = field.selectionStart;
+    const before = field.value.slice(0, at);
+    field.focus();
+    if (!before.endsWith("@")) edit(at, field.selectionEnd, before === "" || /\s$/.test(before) ? "@" : " @", "end");
+    dead = null;
+    suggest();
+  });
+
+  $("[data-assistant-ideas]").addEventListener("click", (e) => {
+    const idea = e.target.closest("[data-assistant-idea]");
+    if (!idea) return;
+    // After what is typed already, never over it.
+    const end = field.value.length;
+    edit(end, end, (field.value.trim() === "" || /\s$/.test(field.value) ? "" : " ") + idea.textContent, "end");
+    field.focus();
+    field.setSelectionRange(field.value.length, field.value.length);
+  });
+
+  // ---- Sending ----
+
+  const note = () => $("#assistant-note");
+  let sending = false;
+  let sendTimer = 0;
+
+  // signIn says that the session is over. The draft waits in this tab.
+  function signIn() {
+    if (signedOut) return;
+    signedOut = true;
+    const text = $("[data-assistant-signin]").content.firstElementChild.cloneNode(true);
+    text.querySelector("a").href = `/signin?next=${encodeURIComponent(location.pathname + location.search)}`;
+    note().replaceChildren(text);
+    follow();
+  }
+
+  // Runs before Datastar's handler on the form, which sends its fields.
+  form.addEventListener(
+    "submit",
+    (e) => {
+      if (sending || state.busy || field.value.trim() === "") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
+      closeList();
+      // The same message keeps its id, so that one whose answer got lost is
+      // not answered twice. A changed one is another message.
+      const text = field.value;
+      const about = [...form.querySelectorAll('[name="ref"], [name="removed"]')].map((i) => `${i.name}=${i.value}`).join("\n");
+      if (state.pending?.text !== text || state.pending.refs !== about) state.pending = { id: newID(), text, refs: about };
+      save();
+      id.value = state.pending.id;
+      form.sending = new AbortController();
+      clearTimeout(sendTimer);
+      sendTimer = setTimeout(() => {
+        lost = true;
+        form.sending.abort();
+      }, 30000);
+      sending = true;
+      signedOut = false;
+      stick = true;
+      field.readOnly = true;
+      note().textContent = "";
+      retries = 0;
+      follow();
+    },
+    true,
+  );
+
+  function unlock() {
+    clearTimeout(sendTimer);
+    sending = false;
+    field.readOnly = false;
+    id.value = "";
+  }
+
+  // taken empties the form once the server has the message.
+  function taken() {
+    unlock();
+    state.pending = null;
+    state.refs = [];
+    state.dropped = [];
+    state.draft = field.value = "";
+    note().textContent = "";
+    save();
+    size();
+    drawChips();
+  }
+
+  // arrived looks for the message in the conversation, which tells as well
+  // as the answer that the server has it, and often sooner.
+  function arrived() {
+    const p = state.pending;
+    if (!p || !document.getElementById(`turn-${p.id}`)) return;
+    if (sending || field.value === p.text) {
+      taken();
+      form.sending?.abort();
+    } else {
+      // Changed since: what is in the field is another message.
+      state.pending = null;
+      save();
+    }
+  }
+
+  // sent runs when the request is over: the message was taken (the note
+  // carries its id), refused with a reason, or is lost.
+  function sent() {
+    if (!sending) return;
+    if (note().dataset.sent === state.pending?.id) {
+      taken();
+      return;
+    }
+    unlock();
+    if (signedOut) return;
+    if (lost) {
+      note().textContent = word("failed");
+    } else {
+      state.pending = null;
+      save();
+      if (!note().textContent.trim()) note().textContent = word("failed");
+    }
+  }
+
+  let lost = false;
+  document.addEventListener("datastar-fetch", (e) => {
+    const { el, type, argsRaw } = e.detail;
+    if (type === "error" && argsRaw?.status === "401" && box.contains(el)) signIn();
+    if (el === stream) {
+      if (type === "datastar-patch-elements") retries = 0;
+      if (type === "finished" || type === "retries-failed") ended();
+      return;
+    }
+    if (el === form) {
+      if (type === "started") lost = false;
+      if (type === "error") lost = true;
+      if (type === "retrying" && sending) {
+        lost = true;
+        note().textContent = word("retry");
+      }
+      if (type === "datastar-patch-elements") lost = false;
+      // The patch is applied by a listener of the same event.
+      if (type === "finished") setTimeout(sent);
+      return;
+    }
+    // The buttons of a decided card are gone; the outcome is what matters.
+    if (type === "finished" && el instanceof HTMLFormElement && el.dataset.assistantDecide) {
+      const card = document.getElementById(`actions-${el.dataset.assistantDecide}`);
+      if (document.activeElement === document.body) card?.focus({ preventScroll: true });
+    }
+    if (type === "finished" && el?.matches?.("[data-assistant-clear]")) {
+      note().textContent = "";
+      state.removed = [];
+      state.pending = null;
+      save();
+      drawChips();
+      if (isOpen()) field.focus();
+    }
+  });
+
+  // ---- The panel ----
+
+  // On phones the panel covers the page and follows the visible part of
+  // the window, so the keyboard doesn't cover the field.
+  function fit() {
+    const v = window.visualViewport;
+    const cover = dock && state.open && phone.matches;
+    root.classList.toggle("assistant-covers", cover);
+    for (const el of document.querySelectorAll(".shell")) el.inert = cover;
+    if (cover) panel.setAttribute("aria-modal", "true");
+    else panel.removeAttribute("aria-modal");
+    if (cover && v) {
+      panel.style.setProperty("--panel-top", `${v.offsetTop}px`);
+      panel.style.setProperty("--panel-height", `${v.height}px`);
+    }
+    if (stick) toEnd();
+  }
+
+  function show(open, how = "") {
+    state.open = open;
+    if (open) state.news = false;
+    save();
+    panel.hidden = !open;
+    panel.classList.toggle("assistant__panel--enter", how === "click");
+    opener.setAttribute("aria-expanded", String(open));
+    box.classList.toggle("assistant--open", open);
+    if (open) {
+      box.classList.remove("assistant--news");
+      opener.setAttribute("aria-label", opener.title);
+    }
+    follow();
+    fit();
+    typed();
+    if (how !== "click") return;
+    if (open) {
+      stick = true;
+      toEnd();
+      field.focus();
+    } else {
+      opener.focus();
+    }
+  }
+
+  if (dock) {
+    opener.setAttribute("role", "button");
+    opener.setAttribute("aria-controls", panel.id);
+    // A new tab still gets the assistant's page.
+    opener.addEventListener("click", (e) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      show(true, "click");
+    });
+    opener.addEventListener("keydown", (e) => {
+      if (e.key !== " ") return;
+      e.preventDefault();
+      show(true, "click");
+    });
+    $("[data-assistant-close]").addEventListener("click", () => show(false, "click"));
+    panel.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || e.isComposing) return;
+      e.preventDefault();
+      show(false, "click");
+    });
+    // On a phone the panel would cover the page a link leads to.
+    panel.addEventListener("click", (e) => {
+      const a = e.target.closest("a[href]");
+      if (!a || !phone.matches || e.metaKey || e.ctrlKey) return;
+      state.open = false;
+      save();
+    });
+    phone.addEventListener("change", fit);
+    window.visualViewport?.addEventListener("resize", fit);
+    window.visualViewport?.addEventListener("scroll", fit);
+    // Back from a link: the page as it was left, but the state moved on.
+    window.addEventListener("pageshow", (e) => {
+      if (!e.persisted) return;
+      // Written on another page since, or sent there.
+      Object.assign(state, { draft: "", refs: [], removed: [], dropped: [], pending: null }, load());
+      field.value = state.draft;
+      unlock();
+      closeList();
+      drawChips();
+      size();
+      show(state.open);
+    });
+  }
+
+  // ---- Start ----
+
+  $("[data-assistant-at]").hidden = false;
+  $("[data-assistant-ideas]").hidden = false;
+  id.value = "";
+  field.disabled = false;
+  if (dock || !field.value) field.value = state.draft;
+  running = log().dataset.running ?? null;
+  // Picked with JavaScript off, or on another page.
+  drawChips();
+  box.classList.toggle("assistant--busy", state.busy);
+  if (dock) {
+    show(state.open);
+    if (state.news) news();
+  } else {
+    typed();
+    arrived();
+    follow();
+    toEnd();
+  }
+}
+
+const box = document.querySelector("[data-assistant]");
+if (box) setup(box);

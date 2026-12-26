@@ -47,6 +47,10 @@ const (
 	// ImportChanged: the recipe import JobID of UserID made progress,
 	// finished or went away. It goes to that user only.
 	ImportChanged Kind = "import.changed"
+	// AssistantChanged: the assistant conversation of UserID changed: a
+	// turn started, went on, finished or was cleared, or its actions were
+	// confirmed or dismissed. It goes to that user only.
+	AssistantChanged Kind = "assistant.changed"
 )
 
 // Event is one change.

@@ -156,7 +156,7 @@ images/...        recipe photos
 The archive leaves out `secret.key`, the key that encrypts stored AI API
 keys, so an archive alone can't reveal them. Restoring on a new machine
 without it (and without `MISE_SECRET_KEY`) keeps everything but the API key,
-which an admin enters again under Settings › AI import. To avoid that, back
+which an admin enters again under Settings › AI. To avoid that, back
 up `secret.key` separately or set `MISE_SECRET_KEY`.
 
 Keep the archives off the data directory's disk or volume: a lost volume
@@ -369,7 +369,7 @@ Recipe links import without a model when the page carries schema.org
 recipe data, which most large recipe sites do. Ingredient groups
 ("Sauce") come along from WP Recipe Maker cards and other mise servers;
 other pages import as one list. For other pages and pasted
-text an admin connects a model under Settings › AI import: the Anthropic
+text an admin connects a model under Settings › AI: the Anthropic
 API, an OpenAI-compatible API, or a local Ollama server. With "Look up
 your grocery items" on, each such import sends the model the names of the
 household's items and their categories, so it can match all ingredients in
@@ -405,6 +405,30 @@ openssl rand -base64 32
 
 Changing the key makes stored API keys unreadable; the settings page then
 asks for them again.
+
+## AI assistant
+
+With a model connected, an admin can also turn on the chat assistant under
+Settings › AI. It is off by default. Every member then gets a button at the
+bottom right of every page except cook mode (without JavaScript it opens `/assistant`).
+Messages refer to the open recipe or list, and to anything picked with `@`.
+
+- **What it can do:** what the [MCP tools](mcp.md#tools) do, as the member
+  who asks. It adds and plans things right away, and small edits such as
+  renaming a list, showing what was there before. Before it deletes
+  something, replaces a recipe, changes a list item for every recipe, or
+  opens a web address the member did not write, it shows the change with
+  Confirm and Dismiss.
+- **What the model provider gets:** the message, the conversation so far,
+  and what it refers to or the assistant looks up: recipes, the plan, lists.
+  With a local Ollama that stays on your network.
+- **What mise keeps:** each member's conversation, visible to them only,
+  for 30 days or until they start a new chat. It is part of backups.
+- **Model:** it must support tool calls and streaming, and needs room for
+  long inputs. Ollama's default context can be too small; raise
+  `OLLAMA_CONTEXT_LENGTH`.
+- **Proxy:** replies arrive over the live updates stream, which must not be
+  buffered.
 
 ## Single sign-on (OIDC)
 

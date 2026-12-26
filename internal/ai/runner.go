@@ -310,6 +310,20 @@ func (s *Service) model(ctx context.Context, sc store.Scoped) (Model, Permission
 	return m, st.Permissions, nil
 }
 
+// AssistantModel returns the household's model client for the assistant,
+// or ErrDisabled unless both AI and the assistant are on.
+func (s *Service) AssistantModel(ctx context.Context, sc store.Scoped) (Model, error) {
+	on, err := s.AssistantOn(ctx, sc)
+	if err != nil {
+		return nil, err
+	}
+	if !on {
+		return nil, ErrDisabled
+	}
+	m, _, err := s.model(ctx, sc)
+	return m, err
+}
+
 // userLanguage is the importer's language: their own, else the
 // household's default.
 func (s *Service) userLanguage(ctx context.Context, c claimed) language.Tag {
@@ -331,6 +345,10 @@ func (s *Service) userLanguage(ctx context.Context, c claimed) language.Tag {
 	}
 	return language.English
 }
+
+// ErrorCodeOf classifies why a model call or an import failed. detail is
+// the provider's message, if there is one.
+func ErrorCodeOf(err error) (code ErrorCode, detail string) { return errorCode(err) }
 
 // errorCode classifies why an import failed. detail is the provider's
 // message, shown under "See details".

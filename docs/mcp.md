@@ -16,11 +16,17 @@ OAuth needs the public base URL (`MISE_BASE_URL` or the one entered at setup) to
 
 ## Tools
 
-Read: `whoami` (member, household, scope, today's date), `search_recipes`, `get_recipe`, `get_plan`, `list_shopping_lists`, `get_shopping_list`.
+Read: `whoami` (member, household, scope, today's date), `search_recipes`, `get_recipe`, `get_plan`, `list_shopping_lists`, `get_shopping_list`, `suggest_recipes`, `list_tags`, `get_recipe_nutrition`, `search_web_recipes`.
 
-Read and write also: `create_recipe`, `update_recipe`, `delete_recipe`, `set_recipe_photo`, `remove_recipe_photo`, `plan_meal`, `remove_meal`, `add_to_shopping_list`, `check_entry`, `uncheck_entry`, `remove_entry`.
+Read and write also: `create_recipe`, `update_recipe`, `delete_recipe`, `set_recipe_photo`, `remove_recipe_photo`, `plan_meal`, `remove_meal`, `add_to_shopping_list`, `check_entry`, `uncheck_entry`, `remove_entry`, `update_meal`, `mark_cooked`, `set_favourite`, `add_recipe_to_list`, `update_entry`, `clear_cart`, `create_shopping_list`, `rename_shopping_list`, `delete_shopping_list`, `import_recipe`.
 
-They do what the matching [REST endpoints](api.md#endpoints) do. Ingredients are lines like `"400 g spaghetti"`, each with an optional `group`, the heading it is listed under; on `update_recipe`, an ingredient sent with its `id` and no `group` [stays in its group](api.md#writing-a-recipe). `get_shopping_list` and `add_to_shopping_list` default to the household's first list.
+Tools that overwrite or delete are annotated as destructive, so clients can ask first: `update_recipe` (it replaces the whole recipe, and there is no history), `delete_recipe`, `set_recipe_photo`, `remove_recipe_photo`, `remove_meal`, `remove_entry`, `clear_cart`, `delete_shopping_list` and `update_entry` (a new `name` or `category` changes the item in every recipe that uses it).
+
+Where there is a matching [REST endpoint](api.md#endpoints), a tool does the same. Ingredients are lines like `"400 g spaghetti"`, each with an optional `group`, the heading it is listed under; on `update_recipe`, an ingredient sent with its `id` and no `group` [stays in its group](api.md#writing-a-recipe). `get_shopping_list` and `add_to_shopping_list` default to the household's first list.
+
+`update_recipe` takes an optional `if_updated_at`, the `updated_at` that `get_recipe` returned: when someone changed the recipe since, the update is refused. `update_meal` and `update_entry` change only the fields they are sent; an entry's `name` and `category` belong to its item, so they change wherever the item is used.
+
+`search_web_recipes` searches the sites the household turned on in Settings › Recipe sites. `import_recipe` starts an import like the one in the app: it returns a `review_url` where the member checks the draft and saves it. A recipe of one of those sites is fetched by its plain address, without any query the link carries. Each member can have three imports running.
 
 `set_recipe_photo` takes the image as `image_base64` (bare or a `data:` URL) or as `image_url`, an https link mise downloads: only from public addresses on ports 443 or 80 (checked on every connection, redirects included), JPEG, PNG or WebP, up to 15 MB within 15 seconds. An MCP request carries at most 1 MiB, so base64 photos stay under about 750 KB; send larger ones by URL or through the REST endpoint.
 
