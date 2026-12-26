@@ -270,3 +270,41 @@ func TestFetchHTTPS(t *testing.T) {
 		t.Errorf("plain fetch: %v", err)
 	}
 }
+
+func TestFetchHTTPSOn(t *testing.T) {
+	var agent string
+	secure := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		agent = r.UserAgent()
+		switch r.URL.Path {
+		case "/away":
+			http.Redirect(w, r, "https://elsewhere.test/?"+r.URL.RawQuery, http.StatusFound)
+		case "/busy":
+			w.Header().Set("Retry-After", "30")
+			w.WriteHeader(http.StatusTooManyRequests)
+		default:
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write([]byte("png"))
+		}
+	}))
+	t.Cleanup(secure.Close)
+	pool := x509.NewCertPool()
+	pool.AddCert(secure.Certificate())
+	f := fetcher(t, 0, secure).TrustForTest(pool)
+	get := func(path string, hosts ...string) error {
+		_, err := f.FetchHTTPSOn(ai.WithUserAgent(t.Context(), "test/1"), secure.URL+path, hosts, ai.KindImage)
+		return err
+	}
+	if err := get("/x", "other.test", "127.0.0.1"); err != nil || agent != "test/1" {
+		t.Errorf("%v, User-Agent %q", err, agent)
+	}
+	if err := get("/x", "other.test"); !errors.Is(err, ai.ErrOtherHost) {
+		t.Errorf("another host: %v", err)
+	}
+	if err := get("/away", "127.0.0.1"); !errors.Is(err, ai.ErrOtherHost) {
+		t.Errorf("redirected away: %v", err)
+	}
+	var se *ai.StatusError
+	if err := get("/busy", "127.0.0.1"); !errors.As(err, &se) || se.Code != 429 || se.RetryAfter != 30*time.Second {
+		t.Errorf("busy: %v", err)
+	}
+}

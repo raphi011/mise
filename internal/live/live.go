@@ -47,9 +47,10 @@ const (
 	// ImportChanged: the recipe import JobID of UserID made progress,
 	// finished or went away. It goes to that user only.
 	ImportChanged Kind = "import.changed"
-	// AssistantChanged: the assistant conversation of UserID changed: a
-	// turn started, went on, finished or was cleared, or its actions were
-	// confirmed or dismissed. It goes to that user only.
+	// AssistantChanged: the assistant conversations of UserID changed: an
+	// answer went on or finished or, with Whole set, a turn started, its
+	// actions were confirmed or dismissed, or a conversation was deleted. It
+	// goes to that user only.
 	AssistantChanged Kind = "assistant.changed"
 )
 
@@ -60,6 +61,7 @@ type Event struct {
 	RecipeID uuid.UUID
 	UserID   uuid.UUID
 	JobID    uuid.UUID
+	Whole    bool
 }
 
 // Publisher accepts events after a write has committed.

@@ -410,8 +410,11 @@ asks for them again.
 
 With a model connected, an admin can also turn on the chat assistant under
 Settings › AI. It is off by default. Every member then gets a button at the
-bottom right of every page except cook mode (without JavaScript it opens `/assistant`).
-Messages refer to the open recipe or list, and to anything picked with `@`.
+bottom right of every page except cook mode and Chat (without JavaScript it
+opens the latest chat), and a Chat entry in the navigation with all their
+chats: open one to go on with it, start another, or delete one. The
+assistant answers one message per member at a time, and sees only the chat
+that message is in. Messages refer to the open recipe or list, and to anything picked with `@`.
 
 - **What it can do:** what the [MCP tools](mcp.md#tools) do, as the member
   who asks. It adds and plans things right away, and small edits such as
@@ -419,11 +422,24 @@ Messages refer to the open recipe or list, and to anything picked with `@`.
   something, replaces a recipe, changes a list item for every recipe, or
   opens a web address the member did not write, it shows the change with
   Confirm and Dismiss.
-- **What the model provider gets:** the message, the conversation so far,
+- **What the model provider gets:** the message, the chat so far,
   and what it refers to or the assistant looks up: recipes, the plan, lists.
   With a local Ollama that stays on your network.
-- **What mise keeps:** each member's conversation, visible to them only,
-  for 30 days or until they start a new chat. It is part of backups.
+- **Photos for recipes:** asked for one, it searches Wikimedia Commons and,
+  with a key, Pixabay, and shows what it finds. The member taps the photo to
+  use; the model does not see them. mise stores the photo itself, with its
+  author, source and licence, which the recipe page and public links show.
+  Pixabay has more food photos: get a free key from
+  [its API page](https://pixabay.com/api/docs/) and enter it under
+  Settings › AI. It is stored encrypted, like the model's key. The search
+  words go to these sites, at most three times per message, and they see the
+  server's IP address, but nothing else about the household or its members.
+- **What mise keeps:** each member's chats, visible to them only, until they
+  delete them. Turning the assistant off hides them and keeps them; they are
+  back when it is on again. Until then members can still delete them, from
+  Settings › Account & security. The chats of a member who was removed from the
+  household are deleted after 30 days, unless they were added again. Chats
+  are part of backups, so a deleted one stays in the backups made before.
 - **Model:** it must support tool calls and streaming, and needs room for
   long inputs. Ollama's default context can be too small; raise
   `OLLAMA_CONTEXT_LENGTH`.

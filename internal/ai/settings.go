@@ -47,6 +47,7 @@ const (
 	maxEndpoint = 2048
 	maxModel    = 200
 	maxAPIKey   = 1000
+	maxPhotoKey = 200
 )
 
 // FieldErrors maps form field names to the message describing what is wrong
@@ -91,7 +92,11 @@ type Settings struct {
 	// but can't be decrypted with this server's key.
 	HasKey        bool
 	KeyUnreadable bool
-	Permissions   Permissions
+	// HasPixabayKey and PixabayKeyUnreadable are the same for the key of the
+	// assistant's photo search.
+	HasPixabayKey        bool
+	PixabayKeyUnreadable bool
+	Permissions          Permissions
 	// TestedAt and TestOK are the last connection test, cleared whenever
 	// the connection changes.
 	TestedAt *time.Time
@@ -120,8 +125,12 @@ type SettingsInput struct {
 	Endpoint string
 	Model    string
 	// APIKey replaces the stored key when not empty; empty keeps it.
-	APIKey      string
-	Permissions Permissions
+	APIKey string
+	// PixabayKey replaces the stored one when not empty; empty keeps it
+	// unless RemovePixabayKey is set.
+	PixabayKey       string
+	RemovePixabayKey bool
+	Permissions      Permissions
 }
 
 // Settings returns the household's settings, or DefaultSettings.
@@ -139,6 +148,11 @@ func (s *Service) Settings(ctx context.Context, sc store.Scoped) (Settings, erro
 			st.KeyUnreadable = true
 		}
 	}
+	if row.PixabayKeyEnc != nil {
+		if _, err := s.box.Open(sc.HouseholdID(), *row.PixabayKeyEnc); err != nil {
+			st.PixabayKeyUnreadable = true
+		}
+	}
 	return st, nil
 }
 
@@ -150,6 +164,19 @@ func (s *Service) AssistantOn(ctx context.Context, sc store.Scoped) (bool, error
 		return false, nil
 	}
 	return err == nil && row.Enabled && row.AllowAssistant, err
+}
+
+// PixabayKey returns the household's key for searching Pixabay, or "" when
+// it has none. ErrUnreadable when the key can't be decrypted.
+func (s *Service) PixabayKey(ctx context.Context, sc store.Scoped) (string, error) {
+	row, err := s.settingsRow(ctx, sc.Read(), sc)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && row.PixabayKeyEnc == nil) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return s.box.Open(sc.HouseholdID(), *row.PixabayKeyEnc)
 }
 
 // Connection returns the connection of an enabled household, with the key
@@ -205,6 +232,14 @@ func (s *Service) SaveSettings(ctx context.Context, sc store.Scoped, by uuid.UUI
 			sealed := s.box.Seal(sc.HouseholdID(), in.APIKey)
 			keyEnc = &sealed
 		}
+		pixabayEnc := old.PixabayKeyEnc
+		switch {
+		case in.PixabayKey != "":
+			sealed := s.box.Seal(sc.HouseholdID(), in.PixabayKey)
+			pixabayEnc = &sealed
+		case in.RemovePixabayKey:
+			pixabayEnc = nil
+		}
 		if in.Enabled && in.Provider == ProviderAnthropic && keyEnc == nil {
 			return FieldErrors{"api_key": "ai.error.keyRequired"}
 		}
@@ -213,16 +248,16 @@ func (s *Service) SaveSettings(ctx context.Context, sc store.Scoped, by uuid.UUI
 			testedAt, testOK = nil, nil
 		}
 		_, err = q.Exec(ctx, `
-			INSERT INTO ai_settings (household_id, enabled, provider, endpoint, model, api_key_enc,
+			INSERT INTO ai_settings (household_id, enabled, provider, endpoint, model, api_key_enc, pixabay_key_enc,
 				allow_fetch_page, allow_search_items, allow_create_item, allow_assistant, tested_at, test_ok, updated_by, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (household_id) DO UPDATE SET
 				enabled = excluded.enabled, provider = excluded.provider, endpoint = excluded.endpoint,
-				model = excluded.model, api_key_enc = excluded.api_key_enc,
+				model = excluded.model, api_key_enc = excluded.api_key_enc, pixabay_key_enc = excluded.pixabay_key_enc,
 				allow_fetch_page = excluded.allow_fetch_page, allow_search_items = excluded.allow_search_items,
 				allow_create_item = excluded.allow_create_item, allow_assistant = excluded.allow_assistant, tested_at = excluded.tested_at,
 				test_ok = excluded.test_ok, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
-			sc.HouseholdID(), in.Enabled, string(in.Provider), in.Endpoint, in.Model, keyEnc,
+			sc.HouseholdID(), in.Enabled, string(in.Provider), in.Endpoint, in.Model, keyEnc, pixabayEnc,
 			in.Permissions.FetchPage, in.Permissions.SearchItems, in.Permissions.CreateItem, in.AllowAssistant,
 			testedAt, testOK, by, now, now)
 		if err != nil {
@@ -281,6 +316,7 @@ func normalise(in SettingsInput) (SettingsInput, error) {
 	in.Endpoint = strings.TrimSpace(in.Endpoint)
 	in.Model = strings.TrimSpace(in.Model)
 	in.APIKey = strings.TrimSpace(in.APIKey)
+	in.PixabayKey = strings.TrimSpace(in.PixabayKey)
 	errs := FieldErrors{}
 	switch in.Provider {
 	case ProviderAnthropic:
@@ -316,6 +352,9 @@ func normalise(in SettingsInput) (SettingsInput, error) {
 	if len(in.APIKey) > maxAPIKey || strings.ContainsAny(in.APIKey, " \t\r\n") {
 		errs["api_key"] = "ai.error.key"
 	}
+	if len(in.PixabayKey) > maxPhotoKey || strings.ContainsAny(in.PixabayKey, " \t\r\n") {
+		errs["pixabay_key"] = "ai.error.key"
+	}
 	if len(errs) > 0 {
 		return in, errs
 	}
@@ -328,6 +367,7 @@ type settingsRow struct {
 	Endpoint         string
 	Model            string
 	APIKeyEnc        *string
+	PixabayKeyEnc    *string
 	AllowFetchPage   bool
 	AllowSearchItems bool
 	AllowCreateItem  bool
@@ -345,6 +385,8 @@ func (r settingsRow) settings() Settings {
 		Endpoint: r.Endpoint,
 		Model:    r.Model,
 		HasKey:   r.APIKeyEnc != nil,
+
+		HasPixabayKey: r.PixabayKeyEnc != nil,
 		Permissions: Permissions{
 			FetchPage:   r.AllowFetchPage,
 			SearchItems: r.AllowSearchItems,
@@ -362,7 +404,7 @@ func (r settingsRow) settings() Settings {
 func (s *Service) settingsRow(ctx context.Context, q store.Reader, sc store.Scoped) (settingsRow, error) {
 	var row settingsRow
 	err := q.Get(ctx, &row, `
-		SELECT enabled, provider, endpoint, model, api_key_enc, allow_fetch_page, allow_search_items,
+		SELECT enabled, provider, endpoint, model, api_key_enc, pixabay_key_enc, allow_fetch_page, allow_search_items,
 			allow_create_item, allow_assistant, tested_at, test_ok
 		FROM ai_settings WHERE household_id = ?`, sc.HouseholdID())
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {

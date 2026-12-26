@@ -28,6 +28,7 @@ templ CookPage(p Page, v CookView) {
 					{ i18n.T(ctx, "cook.awake") }
 				</span>
 			</header>
+			@cookBack(v.ID)
 			if len(v.Ingredients) > 0 {
 				<details class="cook-ings">
 					<summary class="cook-ings__toggle">
@@ -85,19 +86,7 @@ templ CookPage(p Page, v CookView) {
 						}
 					</div>
 					<p class="cook__text">
-						for _, part := range st.Parts {
-							if part.Mention {
-								<span class="cook__mention">
-									@mentionIcon(part.Icon)
-									{ part.Text }
-									if part.Amount != "" {
-										<span class="cook__amount">{ part.Amount }</span>
-									}
-								</span>
-							} else {
-								{ part.Text }
-							}
-						}
+						@stepText(st.Parts, true)
 					</p>
 					if st.TimerSeconds > 0 {
 						<div class="cook-timer" data-timer={ itoa(i) } data-seconds={ itoa(st.TimerSeconds) } hidden>

@@ -12,7 +12,6 @@ import (
 	"golang.org/x/text/language"
 
 	"github.com/raphi011/mise/internal/ai"
-	"github.com/raphi011/mise/internal/assistant"
 	"github.com/raphi011/mise/internal/auth"
 	"github.com/raphi011/mise/internal/groceries"
 	"github.com/raphi011/mise/internal/images"
@@ -28,7 +27,7 @@ const DefaultInterval = time.Hour
 // planned meals and deleted recipes (with their ingredients, steps, tags,
 // favourites, cook history and planned meals). It
 // also deletes password-reset tokens that expired or were used, old recipe
-// imports and old assistant conversations.
+// imports, and the assistant's chats of members removed long ago.
 type Sweeper struct {
 	db       *store.DB
 	log      *slog.Logger
@@ -36,6 +35,11 @@ type Sweeper struct {
 	interval time.Duration
 	images   *images.Store
 }
+
+// ChatRetention is how long the chats of a removed member are kept: they are
+// back when the member is added again, and nobody else can see or delete
+// them.
+const ChatRetention = 30 * 24 * time.Hour
 
 // ImageGrace is how long an image no recipe references is kept: an upload
 // waits in the editor until the recipe is saved.
@@ -78,10 +82,11 @@ type Swept struct {
 	// approved within auth.UnusedClientTTL, or not within auth.RefreshTTL.
 	Grants  int64
 	Clients int64
-	// Turns are assistant messages older than assistant.Retention.
-	Turns int64
 	// Ops are records of device writes older than groceries.OpRetention.
 	Ops int64
+	// Chats are conversations with the assistant of members who were
+	// removed more than ChatRetention ago.
+	Chats int64
 }
 
 // Sweep deletes soft-deleted rows older than groceries.UndoWindow.
@@ -162,18 +167,21 @@ func (s *Sweeper) Sweep(ctx context.Context) (Swept, error) {
 		if out.Clients, err = res.RowsAffected(); err != nil {
 			return err
 		}
-		res, err = q.Exec(ctx, `DELETE FROM assistant_turns WHERE created_at < ?`, store.T(s.now().Add(-assistant.Retention)))
-		if err != nil {
-			return err
-		}
-		if out.Turns, err = res.RowsAffected(); err != nil {
-			return err
-		}
 		res, err = q.Exec(ctx, `DELETE FROM applied_ops WHERE created_at < ?`, store.T(s.now().Add(-groceries.OpRetention)))
 		if err != nil {
 			return err
 		}
-		out.Ops, err = res.RowsAffected()
+		if out.Ops, err = res.RowsAffected(); err != nil {
+			return err
+		}
+		// Their messages go with them (ON DELETE CASCADE).
+		res, err = q.Exec(ctx, `DELETE FROM assistant_conversations WHERE EXISTS (
+			SELECT 1 FROM memberships m WHERE m.household_id = assistant_conversations.household_id
+			AND m.user_id = assistant_conversations.user_id AND m.removed_at < ?)`, store.T(s.now().Add(-ChatRetention)))
+		if err != nil {
+			return err
+		}
+		out.Chats, err = res.RowsAffected()
 		return err
 	})
 	if err != nil || s.images == nil {
@@ -232,7 +240,7 @@ func (s *Sweeper) Run(ctx context.Context) {
 				slog.Int64("entries", swept.Entries), slog.Int64("lists", swept.Lists), slog.Int64("meals", swept.Meals),
 				slog.Int64("recipes", swept.Recipes), slog.Int64("images", swept.Images), slog.Int64("imports", swept.Imports),
 				slog.Int64("oauth_grants", swept.Grants), slog.Int64("oauth_clients", swept.Clients), slog.Int64("ops", swept.Ops),
-				slog.Int64("assistant_turns", swept.Turns))
+				slog.Int64("chats", swept.Chats))
 		}
 		select {
 		case <-ctx.Done():

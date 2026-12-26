@@ -321,11 +321,7 @@ func (s *Server) discoverPhoto(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set("Content-Type", res.ContentType)
-	w.Header().Set("Cache-Control", "private, max-age=86400")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
-	_, _ = w.Write(res.Body)
+	servePreview(w, res)
 }
 
 // searchWebLive re-renders the search page's "From the web" section for
@@ -473,7 +469,7 @@ func previewRecipe(ctx context.Context, sites discover.List, d ai.Draft, link st
 	for i, ing := range rec.Ingredients {
 		v.Ingredients = append(v.Ingredients, ui.IngredientView{Name: ing.ItemName, Amount: amounts[i], Group: ing.Group})
 	}
-	v.Steps = stepParts(rec, amounts, sys, firstInMethod)
+	v.Steps = stepParts(rec, amounts, nil, sys, firstInMethod)
 	return v
 }
 

@@ -451,6 +451,7 @@ func (l *loop) fetchPage(ctx context.Context, res ToolResult, raw string) (ToolR
 	l.links.add(got.URL, got.Body)
 	if page.Recipe != nil {
 		l.links.addURL(page.Recipe.ImageURL, got.URL)
+		l.links.credit(page.Recipe.ImageURL, page.Recipe.ImageCredit)
 	}
 	out := struct {
 		URL    string  `json:"url"`
@@ -618,6 +619,7 @@ func (l *loop) draft(ctx context.Context, in recipeInput) (Draft, string, error)
 		ImageURL:    l.links.find(in.ImageURL),
 		Keywords:    in.Tags,
 	}
+	r.ImageCredit = l.links.credits[r.ImageURL]
 	if l.in.SourceURL != nil {
 		r.SourceURL = l.in.SourceURL.String()
 	} else {

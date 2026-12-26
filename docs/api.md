@@ -76,7 +76,7 @@ Messages follow the token owner's language.
 }
 ```
 
-Ingredients and steps are either one line (amounts are read like the shopping list's add field, in the owner's language) or an object. An ingredient's `amount` may carry a note after the amount (`"600 g, gemischt"`, `"1 TL, rot"`); it is stored separately and returned joined again. To keep an existing ingredient across an update, send its `id` back. Recipes and cards carry `photo_url`, the path of the photo endpoint, or `null`; photos are stored as JPEG without their metadata, like uploads in the app.
+Ingredients and steps are either one line (amounts are read like the shopping list's add field, in the owner's language) or an object. An ingredient's `amount` may carry a note after the amount (`"600 g, gemischt"`, `"1 TL, rot"`); it is stored separately and returned joined again. To keep an existing ingredient across an update, send its `id` back. Recipes and cards carry `photo_url`, the path of the photo endpoint, or `null`; photos are stored as JPEG without their metadata, like uploads in the app. A recipe whose photo came from the assistant's photo search also has `photo_credit`, with `source`, `title`, `page_url`, `author`, `author_url`, `license` and `license_url` as far as they are known; show it with the photo. It is read-only and goes when the photo is replaced or removed. Public links carry it in their recipe data, so another mise keeps it on import.
 
 `group` splits a recipe's ingredients under headings ("Sauce", "Topping"). Ingredients next to each other with the same `group` are listed together; `""` means no heading, and so does an ingredient written as a line. Every ingredient of a response carries its `group`. A `PUT` treats groups like this:
 

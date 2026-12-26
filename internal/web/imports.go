@@ -300,6 +300,8 @@ func importFailure(ctx context.Context, job ai.Job, aiOn bool) *ui.ImportFailure
 	switch job.ErrorCode {
 	case ai.CodeNoRecipe:
 		switch {
+		case job.SourceText != "" && !aiOn:
+			code = "no_recipe_text_off"
 		case job.SourceText != "":
 			code = "no_recipe_text"
 		case !aiOn:

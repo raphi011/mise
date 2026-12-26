@@ -8,7 +8,8 @@
 // Anything that overwrites or deletes becomes a pending Action, which runs
 // only when the member confirms it (Confirm), without the model.
 //
-// A member has one conversation per household. Every method takes a
+// A member has any number of conversations, private to them and kept until
+// they delete them, and one running answer at a time. Every method takes a
 // store.Scoped and the user, and filters every query on both. Runs live in
 // this process: mise runs as a single instance.
 package assistant
@@ -29,6 +30,7 @@ import (
 	"github.com/raphi011/mise/internal/ai"
 	"github.com/raphi011/mise/internal/i18n"
 	"github.com/raphi011/mise/internal/live"
+	"github.com/raphi011/mise/internal/photos"
 	"github.com/raphi011/mise/internal/store"
 )
 
@@ -38,8 +40,8 @@ const (
 	MaxText = 4000
 	// MaxRefs is how many references a message can carry.
 	MaxRefs = 8
-	// Retention is how long turns are kept.
-	Retention = 30 * 24 * time.Hour
+	// PageTurns is how many turns a page of a conversation has.
+	PageTurns = 20
 
 	maxModelCalls   = 12
 	maxToolCalls    = 40
@@ -62,10 +64,13 @@ const (
 
 // Errors.
 var (
-	// ErrBusy: the member's previous message is still being answered.
+	// ErrBusy: a message of the member is still being answered, maybe in
+	// another conversation; Running tells which.
 	ErrBusy = errors.New("assistant: a turn is running")
 	// ErrNotFound: no such turn of this member.
 	ErrNotFound = errors.New("assistant: turn not found")
+	// ErrNoConversation: no such conversation of this member (any more).
+	ErrNoConversation = errors.New("assistant: conversation not found")
 	// ErrStale: what an action changes has changed since it was proposed.
 	// A Toolbox returns it from Apply; the action then has CodeStale.
 	ErrStale = errors.New("assistant: changed since the action was proposed")
@@ -144,6 +149,12 @@ type Step struct {
 	Ref *Ref `json:"ref,omitempty"`
 	// Before is what the tool replaced, such as the name a list had.
 	Before string `json:"before,omitempty"`
+	// Photos are what a photo search found for the recipe Ref, for the
+	// member to choose from; Chosen is the ID of the one they took and
+	// ChosenPhoto the recipe's photo it became, which may have changed since.
+	Photos      []photos.Photo `json:"photos,omitempty"`
+	Chosen      string         `json:"chosen,omitempty"`
+	ChosenPhoto string         `json:"chosen_photo,omitempty"`
 }
 
 // Change is one line of an action's before/after summary. Field is a code
@@ -199,10 +210,11 @@ type Action struct {
 
 // Turn is one message and its answer.
 type Turn struct {
-	ID     uuid.UUID
-	Text   string
-	Refs   []Ref
-	Status Status
+	ID           uuid.UUID
+	Conversation uuid.UUID
+	Text         string
+	Refs         []Ref
+	Status       Status
 	// Reply is the answer so far, in the small Markdown the system prompt
 	// asks for. It is the model's text: never render it as HTML.
 	Reply   string
@@ -231,7 +243,13 @@ func (t Turn) clone() Turn {
 type SendInput struct {
 	// ID is made by the client, so sending a message again after a lost
 	// answer does not run it twice.
-	ID   uuid.UUID
+	ID uuid.UUID
+	// Conversation is where it goes. Without one it goes to the latest, or
+	// starts one if there is none or New is set.
+	Conversation uuid.UUID
+	// New lets the message start Conversation, whose id the client made.
+	// Without it a conversation that was deleted stays deleted.
+	New  bool
 	Text string
 	Refs []Ref
 }
@@ -259,6 +277,8 @@ type ToolOutput struct {
 	Ref   *Ref
 	// Before is the value the call replaced, if it replaced one.
 	Before string
+	// Photos are offered to the member for the recipe Ref.
+	Photos []photos.Photo
 }
 
 // Toolbox is one run's tools, acting as the member in the context it was
@@ -343,9 +363,18 @@ func New(cfg Config) *Service {
 
 func (s *Service) now() store.Time { return store.T(s.cfg.Now()) }
 
+// publish tells the member's pages that the running answer went on or
+// ended.
 func (s *Service) publish(user uuid.UUID) {
 	if s.cfg.Publisher != nil {
 		s.cfg.Publisher.PublishUser(user, live.Event{Kind: live.AssistantChanged, UserID: user})
+	}
+}
+
+// changed tells them that more than the running answer changed.
+func (s *Service) changed(user uuid.UUID) {
+	if s.cfg.Publisher != nil {
+		s.cfg.Publisher.PublishUser(user, live.Event{Kind: live.AssistantChanged, UserID: user, Whole: true})
 	}
 }
 
@@ -388,8 +417,8 @@ func (in *SendInput) clean() error {
 
 // Send starts answering a message in the background and returns its turn.
 // A message sent before returns its existing turn. It fails with
-// FieldErrors, ErrBusy, ErrTooMany, or ai.ErrDisabled when the assistant
-// is off.
+// FieldErrors, ErrBusy, ErrTooMany, ErrNoConversation, or ai.ErrDisabled
+// when the assistant is off.
 func (s *Service) Send(ctx context.Context, sc store.Scoped, user uuid.UUID, in SendInput) (Turn, error) {
 	if err := in.clean(); err != nil {
 		return Turn{}, err
@@ -402,12 +431,25 @@ func (s *Service) Send(ctx context.Context, sc store.Scoped, user uuid.UUID, in 
 	if err != nil {
 		return Turn{}, err
 	}
+	if in.Conversation == uuid.Nil && in.New {
+		in.Conversation = store.NewID()
+	}
+	if in.Conversation == uuid.Nil {
+		switch c, err := s.Latest(ctx, sc, user); {
+		case errors.Is(err, ErrNoConversation):
+			in.Conversation, in.New = store.NewID(), true
+		case err != nil:
+			return Turn{}, err
+		default:
+			in.Conversation = c.ID
+		}
+	}
 
 	// The run is registered before its row exists and unregistered after
 	// the row's last write, so a running row without a run was interrupted.
 	runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.timeout)
 	r := &run{s: s, sc: sc, key: key, cancel: cancel, done: make(chan struct{}),
-		turn: Turn{ID: in.ID, Text: in.Text, Status: StatusRunning, CreatedAt: s.now().Time}}
+		turn: Turn{ID: in.ID, Conversation: in.Conversation, Text: in.Text, Status: StatusRunning, CreatedAt: s.now().Time}}
 	if have, err := s.register(r); err != nil {
 		cancel()
 		if have.ID == in.ID {
@@ -424,7 +466,7 @@ func (s *Service) Send(ctx context.Context, sc store.Scoped, user uuid.UUID, in 
 		}
 		return Turn{}, err
 	}
-	s.publish(user)
+	s.changed(user)
 	return t, nil
 }
 
@@ -437,7 +479,9 @@ func (s *Service) start(ctx, runCtx context.Context, r *run, m ai.Model, in Send
 	if err != nil {
 		return Turn{}, err
 	}
-	prev, err := s.Turns(ctx, r.sc, r.key.user)
+	// The model sees this conversation only, and no more turns than are
+	// ever replayed.
+	prev, _, err := s.Turns(ctx, r.sc, r.key.user, in.Conversation, Page{Limit: replayTurns})
 	if err != nil {
 		return Turn{}, err
 	}
@@ -450,7 +494,7 @@ func (s *Service) start(ctx, runCtx context.Context, r *run, m ai.Model, in Send
 	}
 	t := r.turn.clone()
 	s.mu.Unlock()
-	if err := s.insert(ctx, r.sc, r.key.user, t); err != nil {
+	if err := s.insert(ctx, r.sc, r.key.user, t, in.New); err != nil {
 		return Turn{}, err
 	}
 	go r.work(runCtx, m, prev, content)
@@ -493,19 +537,34 @@ func (s *Service) Running(user, household uuid.UUID) (Turn, bool) {
 	return r.turn.clone(), true
 }
 
-// Turns returns the member's conversation, oldest first, with the running
-// turn as it is now.
-func (s *Service) Turns(ctx context.Context, sc store.Scoped, user uuid.UUID) ([]Turn, error) {
-	out, err := s.list(ctx, sc, user)
+// Page picks turns of a conversation: the latest Limit ones, of those
+// before the turn Before if it is set. With Since they are that turn and
+// all after it, however many; a Since that is not in the conversation is
+// ignored.
+type Page struct {
+	Before uuid.UUID
+	Since  uuid.UUID
+	Limit  int
+}
+
+// Turns returns turns of a conversation, oldest first, with the running
+// turn as it is now, and whether older ones were left out by p.Limit. A
+// conversation that does not exist has none.
+func (s *Service) Turns(ctx context.Context, sc store.Scoped, user, conversation uuid.UUID, p Page) (turns []Turn, older bool, err error) {
+	out, older, err := s.list(ctx, sc, user, conversation, p)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	for i := range out {
-		if out[i], err = s.current(ctx, sc, user, out[i]); err != nil && !errors.Is(err, ErrNotFound) {
-			return nil, err
+		out[i], err = s.current(ctx, sc, user, out[i])
+		if errors.Is(err, ErrNotFound) {
+			return nil, false, nil // the conversation was just deleted
+		}
+		if err != nil {
+			return nil, false, err
 		}
 	}
-	return out, nil
+	return out, older, nil
 }
 
 // turn returns one turn as it is now.
@@ -562,12 +621,12 @@ func (s *Service) current(ctx context.Context, sc store.Scoped, user uuid.UUID, 
 
 func applying(a Action) bool { return a.State == ActionApplying }
 
-// Stop ends the member's run, if any, and waits for it. The reply so far
-// and what the assistant already did stay.
-func (s *Service) Stop(ctx context.Context, sc store.Scoped, user uuid.UUID) error {
+// Stop ends the member's run in the conversation, if any, and waits for
+// it. The reply so far and what the assistant already did stay.
+func (s *Service) Stop(ctx context.Context, sc store.Scoped, user, conversation uuid.UUID) error {
 	s.mu.Lock()
 	r, ok := s.runs[runKey{user, sc.HouseholdID()}]
-	if ok {
+	if ok = ok && r.turn.Conversation == conversation; ok {
 		r.stopped = true
 		r.cancel()
 	}
@@ -583,16 +642,18 @@ func (s *Service) Stop(ctx context.Context, sc store.Scoped, user uuid.UUID) err
 	}
 }
 
-// Clear stops the member's run and deletes their conversation.
-func (s *Service) Clear(ctx context.Context, sc store.Scoped, user uuid.UUID) error {
-	if err := s.Stop(ctx, sc, user); err != nil {
+// Delete deletes a conversation for good, and stops the run in it. It
+// fails with ErrNoConversation.
+func (s *Service) Delete(ctx context.Context, sc store.Scoped, user, conversation uuid.UUID) error {
+	if err := s.Stop(ctx, sc, user, conversation); err != nil {
 		return err
 	}
-	if err := s.deleteAll(ctx, sc, user); err != nil {
+	if err := s.deleteConversation(ctx, sc, user, conversation); err != nil {
 		return err
 	}
-	s.publish(user)
-	return nil
+	s.changed(user)
+	// A message sent in between would be answered for nobody.
+	return s.Stop(ctx, sc, user, conversation)
 }
 
 // Confirm runs those of a turn's pending actions whose Action.ID is in
@@ -614,14 +675,14 @@ func (s *Service) Confirm(ctx context.Context, sc store.Scoped, user, turn uuid.
 			delete(s.applying, turn)
 		}
 		s.mu.Unlock()
-		s.publish(user)
+		s.changed(user)
 	}()
 
 	t, claimed, err := s.decide(ctx, sc, user, turn, actions, ActionApplying)
 	if err != nil || len(claimed) == 0 {
 		return t, err
 	}
-	s.publish(user)
+	s.changed(user)
 
 	// The member decided: a closed tab does not stop half of it.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), confirmTimeout)
@@ -680,7 +741,7 @@ func (s *Service) apply(ctx context.Context, claimed []Action) {
 func (s *Service) Dismiss(ctx context.Context, sc store.Scoped, user, turn uuid.UUID, actions []string) (Turn, error) {
 	t, dismissed, err := s.decide(ctx, sc, user, turn, actions, ActionDismissed)
 	if err == nil && len(dismissed) > 0 {
-		s.publish(user)
+		s.changed(user)
 	}
 	return t, err
 }
@@ -738,7 +799,7 @@ func (s *Service) saveOutcomes(ctx context.Context, sc store.Scoped, user uuid.U
 	for range swapTries {
 		now, stored, err := s.get(ctx, sc, user, t.ID)
 		if errors.Is(err, ErrNotFound) {
-			// The member started a new chat meanwhile.
+			// The member deleted the conversation meanwhile.
 			merge(&t)
 			return t, nil
 		}

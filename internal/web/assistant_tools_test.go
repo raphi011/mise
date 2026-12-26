@@ -142,10 +142,7 @@ func (e *assistantEnv) ask(t *testing.T, text string, refs ...assistant.Ref) ass
 	}
 	for range 5000 {
 		if _, running := e.s.assistant.Running(e.user, e.sc.HouseholdID()); !running {
-			turns, err := e.s.assistant.Turns(e.ctx, e.sc, e.user)
-			if err != nil {
-				t.Fatal(err)
-			}
+			turns := e.turnsOf(t, turn.Conversation)
 			if got := turns[len(turns)-1]; got.ID == turn.ID {
 				return got
 			}
@@ -384,7 +381,7 @@ func TestNeedsConfirm(t *testing.T) {
 func TestToolboxTools(t *testing.T) {
 	e := newAssistantEnv(t, storetest.SQLite(t))
 	b := e.box(t)
-	if n := len(b.Tools()); n != 30 {
+	if n := len(b.Tools()); n != 31 {
 		t.Errorf("%d tools", n)
 	}
 	for _, tool := range b.Tools() {

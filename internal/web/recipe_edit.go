@@ -63,7 +63,16 @@ type editorState struct {
 	photoErr i18n.Key
 }
 
-var editorFields = []string{"name", "description", "prep_min", "cook_min", "servings", "source_url", "notes", "new_tags", "ing_new", "link_new", "photo", "updated_at"}
+var editorFields = []string{"name", "description", "prep_min", "cook_min", "servings", "source_url", "notes", "new_tags", "ing_new", "link_new", fieldPhotoChange, "updated_at"}
+
+// fieldPhotoChange is what the editor does with the photo: photoNone removes
+// it, a hash is one that was just uploaded, and nothing keeps the photo the
+// recipe has when it is saved, which may be another than when the editor
+// was opened.
+const (
+	fieldPhotoChange = "photo_change"
+	photoNone        = "none"
+)
 
 // readEditor reads the editor's multipart form. The photo file is the last
 // field, so a photo over the limit still leaves every other field read; it
@@ -108,7 +117,7 @@ func (s *Server) readEditor(w http.ResponseWriter, r *http.Request) (editorState
 	}
 	st.action = st.vals.Get("action")
 	if st.vals.Get("remove_photo") != "" {
-		st.vals.Set("photo", "")
+		st.vals.Set(fieldPhotoChange, photoNone)
 	}
 	return st, nil
 }
@@ -152,7 +161,7 @@ func (s *Server) readParts(ctx context.Context, mr *multipart.Reader, hh uuid.UU
 			if err != nil {
 				return err
 			}
-			st.vals.Set("photo", hash)
+			st.vals.Set(fieldPhotoChange, hash)
 			continue
 		}
 		b, err := io.ReadAll(io.LimitReader(part, editorFieldBytes+1))
@@ -342,9 +351,13 @@ func (st *editorState) input(ctx context.Context) (recipes.Input, []ingredientRo
 	v := st.vals
 	in := recipes.Input{
 		Name: v.Get("name"), Description: v.Get("description"), SourceURL: v.Get("source_url"),
-		Notes: v.Get("notes"), Photo: v.Get("photo"), Tags: v["tags"], Links: parseIDs(v["link"]),
+		Notes: v.Get("notes"), Photo: v.Get(fieldPhotoChange), Tags: v["tags"], Links: parseIDs(v["link"]),
 		PrepMin: optionalInt(errs, "prep_min", v.Get("prep_min")),
 		CookMin: optionalInt(errs, "cook_min", v.Get("cook_min")),
+	}
+	in.KeepPhoto = in.Photo == ""
+	if in.Photo == photoNone {
+		in.Photo = ""
 	}
 	for _, t := range strings.Split(v.Get("new_tags"), ",") {
 		if t = strings.TrimSpace(t); t != "" {
@@ -397,13 +410,27 @@ func (s *Server) recipeEditView(ctx context.Context, sc store.Scoped, id string,
 	for _, name := range editorFields {
 		f.Values[name] = st.vals.Get(name)
 	}
-	v := ui.RecipeEditView{ID: id, Form: f, Photo: st.vals.Get("photo"), Rows: st.rows, Steps: st.steps, Changed: st.changed}
+	v := ui.RecipeEditView{ID: id, Form: f, Photo: st.vals.Get(fieldPhotoChange), Rows: st.rows, Steps: st.steps, Changed: st.changed}
 	if id != "" {
 		_, slug, err := s.recipes.Resolve(ctx, sc, id)
 		if err != nil {
 			return ui.RecipeEditView{}, err
 		}
 		v.Slug = slug
+	}
+	switch {
+	case v.Photo == photoNone:
+		v.Photo = ""
+	case v.Photo == "" && id != "":
+		recipeID, err := uuid.Parse(id)
+		if err != nil {
+			return ui.RecipeEditView{}, err
+		}
+		rec, err := s.recipes.Get(ctx, sc, recipeID, ctxIdentity(ctx).UserID)
+		if err != nil {
+			return ui.RecipeEditView{}, err
+		}
+		v.Photo = rec.Photo
 	}
 	if id == "" {
 		if imp, err := uuid.Parse(st.vals.Get("import")); err == nil {
@@ -583,7 +610,7 @@ func (s *Server) editRecipePage(w http.ResponseWriter, r *http.Request) {
 	lang := i18n.Locale(ctx)
 	st := editorState{vals: url.Values{
 		"name": {rec.Name}, "description": {rec.Description}, "servings": {strconv.Itoa(rec.Servings)},
-		"source_url": {rec.SourceURL}, "notes": {rec.Notes}, "photo": {rec.Photo},
+		"source_url": {rec.SourceURL}, "notes": {rec.Notes},
 		"updated_at": {recipeVersion(rec)},
 	}}
 	for field, m := range map[string]*int{"prep_min": rec.PrepMin, "cook_min": rec.CookMin} {
@@ -694,7 +721,7 @@ func (s *Server) saveRecipe(w http.ResponseWriter, r *http.Request, sc store.Sco
 	if photo := in.Photo; photo != "" {
 		if img, err := s.images.Open(sc.HouseholdID(), photo, images.Thumb); err != nil {
 			local["photo"] = "form.error.choice"
-			st.vals.Set("photo", "")
+			st.vals.Set(fieldPhotoChange, "")
 		} else {
 			_ = img.Close()
 		}
@@ -719,6 +746,9 @@ func (s *Server) saveRecipe(w http.ResponseWriter, r *http.Request, sc store.Sco
 		if in.Photo == "" && st.vals.Get("remove_photo") == "" && st.vals.Get("import_photo") != "" {
 			if job, err := s.ai.Job(ctx, sc, user, importID); err == nil {
 				in.Photo, photoFailed = s.importPhoto(ctx, sc, job)
+				if in.Photo != "" {
+					in.PhotoCredit = job.Draft.ImageCredit
+				}
 			}
 		}
 		recipeID, err = s.ai.SaveEdited(ctx, sc, user, importID, in)

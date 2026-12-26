@@ -235,3 +235,35 @@ func (e *env) ask(t *testing.T, text string, refs ...Ref) Turn {
 	t.Helper()
 	return e.wait(t, e.send(t, text, refs...).ID)
 }
+
+// turns returns the admin's turns in their latest conversation.
+func (e *env) turns(t *testing.T) []Turn {
+	t.Helper()
+	c, err := e.s.Latest(t.Context(), e.sc, e.hh.Admin)
+	if errors.Is(err, ErrNoConversation) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return turnsOf(t, e.s, e.sc, e.hh.Admin, c.ID)
+}
+
+func turnsOf(t *testing.T, s *Service, sc store.Scoped, user, conversation uuid.UUID) []Turn {
+	t.Helper()
+	turns, _, err := s.Turns(t.Context(), sc, user, conversation, Page{Limit: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return turns
+}
+
+// sendTo sends a message to a conversation, which fresh lets it start.
+func (e *env) sendTo(t *testing.T, conversation uuid.UUID, fresh bool, text string) Turn {
+	t.Helper()
+	turn, err := e.s.Send(t.Context(), e.sc, e.hh.Admin, SendInput{ID: store.NewID(), Conversation: conversation, New: fresh, Text: text})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return turn
+}

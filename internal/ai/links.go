@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"golang.org/x/net/html"
+
+	"github.com/raphi011/mise/internal/recipes"
 )
 
 // links are the web addresses an import's sources contain. The server
@@ -15,6 +17,8 @@ import (
 type links struct {
 	bases []*url.URL
 	seen  map[string]bool
+	// credits are those of the photos that need one, by address.
+	credits map[string]*recipes.PhotoCredit
 }
 
 var (
@@ -66,6 +70,17 @@ func (l *links) addURL(raw string, base *url.URL) {
 		}
 		l.seen[u] = true
 	}
+}
+
+// credit records who to credit for the photo at address.
+func (l *links) credit(address string, c *recipes.PhotoCredit) {
+	if c == nil {
+		return
+	}
+	if l.credits == nil {
+		l.credits = map[string]*recipes.PhotoCredit{}
+	}
+	l.credits[address] = c
 }
 
 // find returns the source address raw stands for, as absolute URL, or "".

@@ -534,7 +534,7 @@ func TestSetPhoto(t *testing.T) {
 		photo, other := strings.Repeat("a", 64), strings.Repeat("b", 64)
 		e.rec.take()
 
-		if err := e.s.SetPhoto(ctx, e.sc, r.ID, e.hh.Member, photo); err != nil {
+		if err := e.s.SetPhoto(ctx, e.sc, r.ID, e.hh.Member, photo, nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		if ev := e.rec.take(); !slices.Contains(ev, recipeChanged(r.ID)) || !slices.Contains(ev, recipeChanged(naan.ID)) ||
@@ -545,7 +545,7 @@ func TestSetPhoto(t *testing.T) {
 			t.Errorf("photo %q", got.Photo)
 		}
 		var fe FieldErrors
-		if err := e.s.SetPhoto(ctx, e.sc, r.ID, e.hh.Member, "../../etc/passwd"); !errors.As(err, &fe) || fe["photo"] == "" {
+		if err := e.s.SetPhoto(ctx, e.sc, r.ID, e.hh.Member, "../../etc/passwd", nil, nil); !errors.As(err, &fe) || fe["photo"] == "" {
 			t.Errorf("bad hash: %v", err)
 		}
 
@@ -564,7 +564,7 @@ func TestSetPhoto(t *testing.T) {
 			t.Errorf("replaced photo %q", got.Photo)
 		}
 
-		if err := e.s.SetPhoto(ctx, e.sc, r.ID, e.hh.Member, ""); err != nil {
+		if err := e.s.SetPhoto(ctx, e.sc, r.ID, e.hh.Member, "", nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		if got, _ := e.s.Get(ctx, e.sc, r.ID, e.hh.Admin); got.Photo != "" {
@@ -574,7 +574,7 @@ func TestSetPhoto(t *testing.T) {
 		if err := e.s.Delete(ctx, e.sc, r.ID); err != nil {
 			t.Fatal(err)
 		}
-		if err := e.s.SetPhoto(ctx, e.sc, r.ID, e.hh.Member, photo); !errors.Is(err, ErrNotFound) {
+		if err := e.s.SetPhoto(ctx, e.sc, r.ID, e.hh.Member, photo, nil, nil); !errors.Is(err, ErrNotFound) {
 			t.Errorf("photo on a deleted recipe: %v", err)
 		}
 	})

@@ -2,11 +2,13 @@ package assistant
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/raphi011/mise/internal/ai"
+	"github.com/raphi011/mise/internal/photos"
 )
 
 // Limits on what is sent again of the conversation so far.
@@ -29,6 +31,7 @@ How to work:
 - update_recipe replaces the whole recipe. Read it with get_recipe first and send everything that should stay, ingredient ids included.
 - Write ingredient lines and amounts in the interface language given with the message, because that is how they are read ("2 tbsp soy sauce" in English, "2 EL Sojasauce" in German).
 - Renaming a list entry's item, or changing its category, changes it in every recipe that uses it. To buy something else instead, remove the entry and add another.
+- To give a recipe a photo use search_photos, unless the member sent an address of one (set_recipe_photo). It works for any saved recipe, also one you have just created. Search for the plain name of the finished dish, without brands, adjectives or side dishes. If little or nothing fits, search once more in English or for a simpler, better known dish. The member sees the photos under your answer and taps one to use it; you cannot see them, so do not pick, describe or praise one, and do not say the recipe has a new photo.
 - To find new recipes on the web use search_web_recipes, at most three times per answer. The words go to recipe websites, so search for dishes and ingredients only. Use import_recipe for a recipe the member wants. An import is a draft the member reviews; link to it.
 
 How to write:
@@ -118,6 +121,14 @@ func outcomes(t Turn) string {
 		b.WriteString("- " + s.Tool + " ran: " + refText(*s.Ref))
 		if s.Before != "" {
 			b.WriteString(", before: " + strconv.Quote(s.Before))
+		}
+		if len(s.Photos) > 0 {
+			i := slices.IndexFunc(s.Photos, func(p photos.Photo) bool { return p.ID == s.Chosen })
+			if i >= 0 {
+				b.WriteString(", the member chose the photo " + strconv.Quote(s.Photos[i].Credit.Title) + " and it was set then")
+			} else {
+				b.WriteString(", the member has not chosen a photo")
+			}
 		}
 		b.WriteString("\n")
 	}

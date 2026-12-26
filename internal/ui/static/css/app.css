@@ -142,7 +142,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
   z-index: 10;
   height: var(--nav-height);
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr); /* three links, or four with Chat */
   padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
   background: var(--surface);
   border-top: 1px solid var(--line);
@@ -1820,6 +1821,11 @@ mark {
 .recipe-by { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; color: var(--ink-2); }
 .recipe-by .avatar { width: 28px; height: 28px; font-size: 12px; }
 .recipe-source { margin: 0; font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
+.photo-credit { margin: 0; font-size: 12px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
+.photo-credit a, .turn-photo__credit a { color: inherit; }
+/* The photo search is the assistant's. */
+form:not(:has([name="enabled"]:checked)) .ai-photos, form:not(:has([name="allow_assistant"]:checked)) .ai-photos { display: none; }
+.ai-photos__intro { margin: 0; }
 
 .meta-tiles {
   margin: 0;
@@ -1984,6 +1990,8 @@ label.stepper__value { display: flex; align-items: center; justify-content: cent
   box-decoration-break: clone;
 }
 
+/* The icon and the first word. */
+.mention__lead { white-space: nowrap; }
 .mention__amount { font-size: 13px; font-weight: 500; white-space: nowrap; }
 .mention__icon {
   display: inline-flex;
@@ -1993,6 +2001,50 @@ label.stepper__value { display: flex; align-items: center; justify-content: cent
   vertical-align: -0.2em;
 }
 .mention__icon svg { width: 100%; height: 100%; }
+
+/* A linked recipe named in a step: outlined and underlined, where an
+   ingredient is filled. */
+.recipe-link {
+  padding: 1px 7px;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  color: var(--amber-ink);
+  font-weight: 600;
+  text-decoration: none;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.recipe-link:hover { color: var(--amber-ink); background: var(--amber-soft); }
+.recipe-link__name { text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: 0.18em; }
+.recipe-link__icon { width: 1.05em; height: 1.05em; margin-right: 3px; vertical-align: -0.17em; }
+.recipe-link--cook { padding: 0 8px; border-width: 1.5px; border-radius: 10px; font-weight: 700; }
+
+/* On a recipe opened from another one's cook mode. */
+.cook-back {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: var(--target);
+  padding: 8px 16px 8px 10px;
+  border-radius: 22px;
+  background: var(--strong);
+  color: var(--on-strong);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.cook-back:hover { color: var(--on-strong); }
+.cook-back[hidden] { display: none; }
+.cook-back svg { flex-shrink: 0; }
+.cook-back__time { flex-shrink: 0; padding-left: 8px; border-left: 1px solid currentColor; font-variant-numeric: tabular-nums; }
+.cook-back__time[hidden] { display: none; }
+@media print {
+  .cook-back { display: none; }
+  .recipe-link { padding: 0; border: 0; color: inherit; }
+}
 
 .notes {
   display: flex;
@@ -3852,14 +3904,14 @@ body:has(.plan--selbar) .assistant__open { display: none; }
   border-bottom: 1px solid var(--line-soft);
 }
 .assistant__title { flex: 1; margin: 0; font-family: var(--font-display); font-size: 18px; font-weight: 700; }
-.assistant:has(.assistant__log:empty) .assistant__new { display: none; }
+.assistant:has(#assistant-log:empty) .assistant__new { display: none; }
 
 .assistant__scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 16px 20px; }
 .assistant__scroll:focus-visible { outline-offset: -2px; }
 .assistant__log { display: flex; flex-direction: column; gap: 24px; }
 
 .assistant__empty { display: none; flex-direction: column; align-items: flex-start; gap: 14px; padding: 8px 0; }
-.assistant:has(.assistant__log:empty:not([data-loading])) .assistant__empty { display: flex; }
+.assistant:has(#assistant-log:empty:not([data-loading])) .assistant__empty { display: flex; }
 .assistant__empty-icon {
   width: 44px;
   height: 44px;
@@ -3962,6 +4014,28 @@ body:has(.plan--selbar) .assistant__open { display: none; }
 .turn-actions__buttons .btn { flex: 1; min-height: 44px; font-size: 15px; font-weight: 600; }
 .turn-actions__wait { margin: 0; }
 
+/* Photos to choose from. */
+.turn-photos { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); }
+.turn-photos__title { margin: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.turn-photos__form { display: flex; flex-direction: column; gap: 10px; }
+.turn-photos__form[aria-busy="true"] { opacity: 0.55; pointer-events: none; }
+.turn-photos__hint { margin: 0; font-size: 13px; }
+.turn-photos__hint--replaces { display: flex; align-items: flex-start; gap: 6px; font-weight: 500; color: var(--amber-ink); }
+.turn-photos__hint--replaces svg { flex-shrink: 0; margin-top: 1px; }
+.turn-photos__grid { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: 12px 10px; }
+.turn-photo { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.turn-photo__pick { display: block; width: 100%; padding: 0; border: 0; border-radius: 12px; background: var(--surface-2); aspect-ratio: 4 / 3; overflow: hidden; cursor: pointer; }
+.turn-photo__pick img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.turn-photo__pick:hover, .turn-photo__pick:focus-visible { outline: 3px solid var(--herb); outline-offset: 2px; }
+.turn-photo__credit { margin: 0; font-size: 11px; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
+.turn-photo__author { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.turn-photos__chosen { display: flex; align-items: center; gap: 12px; }
+.turn-photos__chosen img { width: 88px; height: 66px; flex-shrink: 0; border-radius: 10px; object-fit: cover; }
+.turn-photos__chosen-text { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.turn-photos__more summary { display: inline-flex; align-items: center; gap: 2px; min-height: 32px; font-size: 13px; color: var(--muted); cursor: pointer; list-style: none; }
+.turn-photos__more summary::-webkit-details-marker { display: none; }
+.turn-photos__more[open] summary .chevron { transform: rotate(90deg); }
+
 .turn-changes { margin: 0; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
 .turn-change { display: flex; flex-direction: column; gap: 3px; }
 .turn-change dt { font-size: 12px; font-weight: 600; color: var(--muted); }
@@ -4014,6 +4088,7 @@ body:has(.plan--selbar) .assistant__open { display: none; }
 .assistant:not(:has(.assistant__log[data-running])) .assistant__stop { display: none; }
 .assistant:has(.assistant__log[data-running]) [data-assistant-send] { display: none; }
 .assistant__note { margin: 0; font-size: 13px; font-weight: 500; color: var(--coral); }
+.assistant__done { color: var(--herb); }
 .assistant__note:not(:empty) { margin-top: 8px; padding: 0 6px; }
 
 .assistant__back { margin: 8px 6px 0; font-size: 13px; }
@@ -4025,18 +4100,88 @@ body:has(.plan--selbar) .assistant__open { display: none; }
 .assistant__option-icon svg { width: 17px; height: 17px; }
 .assistant__option .suggest__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+.assistant__elsewhere { margin: 0; }
+.assistant__elsewhere:empty { display: none; }
+.assistant__elsewhere:not(:empty) { margin-bottom: 10px; padding: 10px 14px; border-radius: 14px; background: var(--amber-soft); color: var(--ink-2); font-size: 14px; overflow-wrap: anywhere; }
+.assistant__more:not(:empty) { display: flex; justify-content: center; padding-bottom: 12px; }
+#assistant-older:not(:empty) { margin-bottom: 24px; }
+/* assistant.js keeps the place when older messages come in; the browser
+   doing so as well would move it twice. */
+.assistant__scroll, html:has(.assistant--page) { overflow-anchor: none; }
+
 /* On its own page the conversation scrolls with the page. */
-.assistant--page { max-width: 680px; display: flex; flex-direction: column; gap: 20px; }
+.assistant--page { width: 100%; max-width: 720px; min-width: 0; display: flex; flex-direction: column; }
+.assistant--page .assistant__empty { padding-bottom: 20px; }
+.assistant--page .assistant__log:not(:empty) { padding-bottom: 20px; }
 .assistant--page .assistant__composer {
   position: sticky;
   bottom: var(--nav-height);
   z-index: 5;
-  margin: 0 -12px;
+  margin: auto -12px 0;
   background: var(--ground);
+}
+.assistant--page:has(.assistant__log[data-gone]) .assistant__composer { display: none; }
+
+/* The list of chats: a page of its own on phones, beside the chat on wide
+   screens. */
+.chats { min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.chats__new { gap: 8px; }
+.chats__list { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.chats__items { align-self: stretch; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
+.chats__empty { margin: 0; align-self: flex-start; }
+.chats__item { display: flex; align-items: center; border-radius: 12px; }
+.chats__item:hover { background: var(--surface-2); }
+.chats__item:has([aria-current]) { background: var(--herb-soft); }
+.chats__link { flex: 1; min-width: 0; min-height: 52px; padding: 7px 4px 7px 12px; display: flex; flex-direction: column; justify-content: center; color: var(--ink); text-decoration: none; border-radius: 12px; }
+.chats__link:hover { color: var(--ink); }
+.chats__title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.chats__when { font-size: 12px; color: var(--muted); }
+.chats__when--running { color: var(--herb); font-weight: 600; }
+.chats__delete { flex-shrink: 0; color: var(--muted); }
+.chats__delete svg { width: 18px; height: 18px; }
+.chats-kept { margin-top: 24px; }
+.chats-kept .chats__item:hover { background: none; }
+.chats__note { margin: 0; padding: 0 12px; text-align: start; }
+
+/* A chat's title is a sentence, not a name. */
+.content:has(> .chats) .page-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.content:has(> .chats:not(.chats--home)) .page-title { font-size: 20px; letter-spacing: -0.01em; line-height: 1.25; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.content:has(> .chats) .page-header { flex-wrap: nowrap; }
+.content:has(> .chats) .page-header .back-link { margin-right: 0; }
+.content:has(> .chats) .page-header .page-title { order: 0; flex-basis: 0; }
+
+@media (max-width: 899px) {
+  .chats:not(.chats--home), .chats--home ~ .assistant--page { display: none; }
+  /* The composer reaches down to the bar. */
+  .main:has(.chats:not(.chats--home)) { padding-bottom: var(--nav-height); }
+  .main:has(.chats:not(.chats--home)) .content { min-height: calc(100dvh - 20px - var(--nav-height) - var(--bar-height, 0px)); display: flex; flex-direction: column; }
+  .main:has(.chats:not(.chats--home)) .assistant--page { flex: 1; }
+}
+@media (min-width: 900px) {
+  .main:has(.chats) { padding-bottom: 0; }
+  .content:has(> .chats) {
+    display: grid;
+    grid-template: "list head" auto "list chat" 1fr / minmax(220px, 280px) minmax(0, 1fr);
+    column-gap: 32px;
+    min-height: calc(100dvh - 32px - var(--bar-height, 0px));
+  }
+  .content > .chats {
+    grid-area: list;
+    position: sticky;
+    top: calc(32px + var(--bar-height, 0px));
+    align-self: start;
+    max-height: calc(100dvh - 32px - var(--bar-height, 0px));
+    padding: 0 12px 24px 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .content:has(> .chats) .page-header { grid-area: head; }
+  .content:has(> .chats) .page-header .back-link { display: none; }
+  .content > .assistant--page { grid-area: chat; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .assistant__open, .assistant__open:hover, .assistant__open:active { transition: none; transform: none; }
   .assistant__panel--enter, .assistant__dot, .turn-step--running .turn-step__mark, .turn__typing > [aria-hidden] { animation: none !important; }
 }
-@media print { .assistant--page .assistant__composer, .assistant:not(.assistant--page) { display: none; } }
+@media print { .chats, .assistant--page .assistant__composer, .assistant:not(.assistant--page) { display: none; } }

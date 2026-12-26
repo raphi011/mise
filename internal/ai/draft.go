@@ -9,6 +9,7 @@ import (
 	"golang.org/x/text/language"
 
 	"github.com/raphi011/mise/internal/groceries"
+	"github.com/raphi011/mise/internal/recipes"
 	"github.com/raphi011/mise/internal/store"
 )
 
@@ -32,15 +33,17 @@ const (
 // Draft is an imported recipe waiting for review, stored as JSON on its
 // import job.
 type Draft struct {
-	Name        string            `json:"name"`
-	Description string            `json:"description,omitempty"`
-	PrepMin     int               `json:"prep_min,omitempty"`
-	CookMin     int               `json:"cook_min,omitempty"`
-	Servings    int               `json:"servings,omitempty"`
-	SourceURL   string            `json:"source_url,omitempty"`
-	ImageURL    string            `json:"image_url,omitempty"`
-	Ingredients []DraftIngredient `json:"ingredients"`
-	Steps       []Step            `json:"steps"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	PrepMin     int    `json:"prep_min,omitempty"`
+	CookMin     int    `json:"cook_min,omitempty"`
+	Servings    int    `json:"servings,omitempty"`
+	SourceURL   string `json:"source_url,omitempty"`
+	ImageURL    string `json:"image_url,omitempty"`
+	// ImageCredit is saved with the photo.
+	ImageCredit *recipes.PhotoCredit `json:"image_credit,omitempty"`
+	Ingredients []DraftIngredient    `json:"ingredients"`
+	Steps       []Step               `json:"steps"`
 	// Tags are names of existing household tags.
 	Tags []string `json:"tags,omitempty"`
 }
@@ -82,6 +85,7 @@ const (
 	maxDraftName        = 120
 	maxDraftDescription = 500
 	maxDraftURL         = 2000
+	maxCreditPart       = 100
 	maxDraftStep        = 2000
 	maxDraftSteps       = 60
 	maxDraftIngredients = 80
@@ -108,7 +112,7 @@ func (s *Service) draftFromRecipe(ctx context.Context, sc store.Scoped, r Recipe
 		d.SourceURL = r.SourceURL
 	}
 	if len(r.ImageURL) <= maxDraftURL {
-		d.ImageURL = r.ImageURL
+		d.ImageURL, d.ImageCredit = r.ImageURL, r.ImageCredit
 	}
 	for _, line := range r.Ingredients {
 		if len(d.Ingredients) == maxDraftIngredients {

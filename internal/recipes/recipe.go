@@ -27,12 +27,14 @@ type Recipe struct {
 	Name        string
 	Description string
 	// Photo is the image's content hash (see internal/images), or empty.
-	Photo     string
-	PrepMin   *int
-	CookMin   *int
-	Servings  int
-	SourceURL string
-	Notes     string
+	Photo string
+	// PhotoCredit is set for a photo that came with one.
+	PhotoCredit *PhotoCredit
+	PrepMin     *int
+	CookMin     *int
+	Servings    int
+	SourceURL   string
+	Notes       string
 	// NotesBy and NotesAt say who last changed the notes and when.
 	NotesBy     *Person
 	NotesAt     *time.Time
@@ -107,6 +109,9 @@ type Input struct {
 	Notes       string
 	// Photo is an image content hash from internal/images, or empty.
 	Photo string
+	// PhotoCredit is where Photo is from, if it needs that. Update gives it
+	// to a photo the recipe doesn't have yet; the one it has keeps its own.
+	PhotoCredit *PhotoCredit
 	// KeepPhoto makes Update leave the photo as it is and ignore Photo,
 	// for writers that manage the photo on its own (SetPhoto).
 	KeepPhoto bool
@@ -353,14 +358,18 @@ func (s *Service) insert(ctx context.Context, q store.Querier, sc store.Scoped, 
 	if in.Notes != "" {
 		notesBy, notesAt = &by, &now
 	}
+	credit, err := encodeCredit(in.PhotoCredit)
+	if err != nil {
+		return false, nil, err
+	}
 	slug, err := assignSlug(ctx, q, sc, id, in.Name)
 	if err != nil {
 		return false, nil, err
 	}
-	if _, err := q.Exec(ctx, `INSERT INTO recipes (id, household_id, name, name_key, slug, description, photo, prep_min, cook_min,
+	if _, err := q.Exec(ctx, `INSERT INTO recipes (id, household_id, name, name_key, slug, description, photo, photo_credit, prep_min, cook_min,
 			servings, source_url, notes, notes_by, notes_at, created_by, updated_by, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, sc.HouseholdID(), in.Name, groceries.NameKey(in.Name), slug, in.Description, nullable(in.Photo), in.PrepMin, in.CookMin,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, sc.HouseholdID(), in.Name, groceries.NameKey(in.Name), slug, in.Description, nullable(in.Photo), credit, in.PrepMin, in.CookMin,
 		in.Servings, nullable(in.SourceURL), in.Notes, notesBy, notesAt, by, by, now, now); err != nil {
 		return false, nil, err
 	}
@@ -403,21 +412,46 @@ func (s *Service) Update(ctx context.Context, sc store.Scoped, id, by uuid.UUID,
 }
 
 // SetPhoto makes photo, an image content hash from internal/images, the
-// recipe's photo, or removes the photo when it is empty.
-func (s *Service) SetPhoto(ctx context.Context, sc store.Scoped, id, by uuid.UUID, photo string) error {
+// recipe's photo, or removes the photo when it is empty. credit says where
+// it is from and replaces what the photo before had; nil is none. With was,
+// it fails with ErrPhotoChanged unless was is the photo the recipe has
+// ("" for none).
+func (s *Service) SetPhoto(ctx context.Context, sc store.Scoped, id, by uuid.UUID, photo string, credit *PhotoCredit, was *string) error {
 	if photo != "" && !photoHash.MatchString(photo) {
 		return FieldErrors{"photo": "form.error.choice"}
 	}
+	if photo == "" {
+		credit = nil
+	}
+	encoded, err := encodeCredit(credit)
+	if err != nil {
+		return err
+	}
 	var linked []uuid.UUID
-	err := sc.Tx(ctx, func(ctx context.Context, q store.Querier) error {
-		res, err := q.Exec(ctx, `UPDATE recipes SET photo = ?, updated_by = ?, updated_at = ?
-			WHERE household_id = ? AND id = ? AND deleted_at IS NULL AND draft = ?`,
-			nullable(photo), by, s.clock(), sc.HouseholdID(), id, false)
+	err = sc.Tx(ctx, func(ctx context.Context, q store.Querier) error {
+		var expected string
+		if was != nil {
+			expected = *was
+		}
+		res, err := q.Exec(ctx, `UPDATE recipes SET photo = ?, photo_credit = ?, updated_by = ?, updated_at = ?
+			WHERE household_id = ? AND id = ? AND deleted_at IS NULL AND draft = ? AND (? OR COALESCE(photo, '') = ?)`,
+			nullable(photo), encoded, by, s.clock(), sc.HouseholdID(), id, false, was == nil, expected)
 		if err != nil {
 			return err
 		}
 		if err := mustAffect(res); err != nil {
-			return err
+			if was == nil || !errors.Is(err, ErrNotFound) {
+				return err
+			}
+			var n int
+			if err := q.Get(ctx, &n, `SELECT count(*) FROM recipes WHERE household_id = ? AND id = ? AND deleted_at IS NULL AND draft = ?`,
+				sc.HouseholdID(), id, false); err != nil {
+				return err
+			}
+			if n == 0 {
+				return ErrNotFound
+			}
+			return ErrPhotoChanged
 		}
 		linked, err = linkedIDs(ctx, q, sc, id)
 		return err
@@ -448,6 +482,10 @@ func (s *Service) update(ctx context.Context, q store.Querier, sc store.Scoped, 
 	if in.IfUpdatedAt != nil && !old.UpdatedAt.Equal(store.T(*in.IfUpdatedAt).Time) {
 		return false, nil, ErrChanged
 	}
+	credit, err := encodeCredit(in.PhotoCredit)
+	if err != nil {
+		return false, nil, err
+	}
 	slug := old.Slug
 	if in.Name != old.Name {
 		if slug, err = renameSlug(ctx, q, sc, id, old.Slug, in.Name, now); err != nil {
@@ -461,13 +499,14 @@ func (s *Service) update(ctx context.Context, q store.Querier, sc store.Scoped, 
 		notesBy, notesAt = &by, &now
 	}
 	if _, err := q.Exec(ctx, `UPDATE recipes SET name = ?, name_key = ?, slug = ?, description = ?,
+			photo_credit = CASE WHEN ? OR photo = ? THEN photo_credit ELSE ? END,
 			photo = CASE WHEN ? THEN photo ELSE ? END, prep_min = ?,
 			cook_min = ?, servings = ?, source_url = ?,
 			notes_by = CASE WHEN notes = ? THEN notes_by ELSE ? END,
 			notes_at = CASE WHEN notes = ? THEN notes_at ELSE ? END,
 			notes = ?, updated_by = ?, updated_at = ?
 		WHERE household_id = ? AND id = ?`,
-		in.Name, groceries.NameKey(in.Name), slug, in.Description, in.KeepPhoto, nullable(in.Photo), in.PrepMin,
+		in.Name, groceries.NameKey(in.Name), slug, in.Description, in.KeepPhoto, in.Photo, credit, in.KeepPhoto, nullable(in.Photo), in.PrepMin,
 		in.CookMin, in.Servings, nullable(in.SourceURL),
 		in.Notes, notesBy, in.Notes, notesAt,
 		in.Notes, by, now, hh, id); err != nil {
@@ -686,6 +725,7 @@ type recipeRow struct {
 	Name         string
 	Description  string
 	Photo        *string
+	PhotoCredit  *string
 	PrepMin      *int
 	CookMin      *int
 	Servings     int
@@ -714,7 +754,7 @@ func (s *Service) Get(ctx context.Context, sc store.Scoped, id, viewer uuid.UUID
 	q := sc.Read()
 	hh := sc.HouseholdID()
 	var r recipeRow
-	err := q.Get(ctx, &r, `SELECT r.id, r.slug, r.name, r.description, r.photo, r.prep_min, r.cook_min, r.servings, r.source_url,
+	err := q.Get(ctx, &r, `SELECT r.id, r.slug, r.name, r.description, r.photo, r.photo_credit, r.prep_min, r.cook_min, r.servings, r.source_url,
 			r.notes, r.notes_by, nu.name AS notes_by_name, nu.avatar_color AS notes_by_color, r.notes_at,
 			r.created_by, cu.name AS created_name, cu.avatar_color AS created_color,
 			r.updated_by, uu.name AS updated_name, uu.avatar_color AS updated_color,
@@ -732,7 +772,7 @@ func (s *Service) Get(ctx context.Context, sc store.Scoped, id, viewer uuid.UUID
 		return Recipe{}, notFound(err)
 	}
 	out := Recipe{
-		ID: r.ID, Slug: r.Slug, Name: r.Name, Description: r.Description, Photo: deref(r.Photo),
+		ID: r.ID, Slug: r.Slug, Name: r.Name, Description: r.Description, Photo: deref(r.Photo), PhotoCredit: decodeCredit(r.PhotoCredit),
 		PrepMin: r.PrepMin, CookMin: r.CookMin, Servings: r.Servings, SourceURL: deref(r.SourceURL),
 		Notes: r.Notes, NotesAt: timePtr(r.NotesAt),
 		CreatedBy: Person{ID: r.CreatedBy, Name: r.CreatedName, Color: r.CreatedColor},

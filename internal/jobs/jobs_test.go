@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/png"
 	"log/slog"
+	"slices"
 	"testing"
 	"time"
 
@@ -14,7 +15,6 @@ import (
 	"golang.org/x/text/language"
 
 	"github.com/raphi011/mise/internal/ai"
-	"github.com/raphi011/mise/internal/assistant"
 	"github.com/raphi011/mise/internal/auth"
 	"github.com/raphi011/mise/internal/groceries"
 	"github.com/raphi011/mise/internal/images"
@@ -378,38 +378,6 @@ func TestSweepImports(t *testing.T) {
 	})
 }
 
-func TestSweepAssistantTurns(t *testing.T) {
-	storetest.Each(t, func(t *testing.T, db *store.DB) {
-		ctx := t.Context()
-		now := time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC)
-		hh := storetest.NewHousehold(t, db, "home")
-		insert := func(created time.Time) uuid.UUID {
-			t.Helper()
-			id := store.NewID()
-			err := db.System().Tx(ctx, func(ctx context.Context, q store.Querier) error {
-				_, err := q.Exec(ctx, `INSERT INTO assistant_turns (id, household_id, user_id, text, refs, status, reply, steps, actions,
-					input_tokens, output_tokens, created_at, updated_at) VALUES (?, ?, ?, 'hi', '[]', 'done', '', '[]', '[]', 0, 0, ?, ?)`,
-					id, hh.ID, hh.Member, store.T(created), store.T(created))
-				return err
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			return id
-		}
-		insert(now.Add(-assistant.Retention - time.Minute))
-		keep := insert(now.Add(-assistant.Retention + time.Minute))
-		s := NewSweeper(db, slog.New(slog.DiscardHandler), func() time.Time { return now }, 0)
-		if got, err := s.Sweep(ctx); err != nil || got != (Swept{Turns: 1}) {
-			t.Fatalf("sweep: %+v, %v", got, err)
-		}
-		var ids []uuid.UUID
-		if err := db.System().Read().Select(ctx, &ids, `SELECT id FROM assistant_turns`); err != nil || len(ids) != 1 || ids[0] != keep {
-			t.Errorf("turns left: %v, %v (want %v)", ids, err, keep)
-		}
-	})
-}
-
 func TestSplitIngredientAmounts(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.DB) {
 		ctx := t.Context()
@@ -514,6 +482,64 @@ func TestSweepOAuth(t *testing.T) {
 		}
 		if got, err := s.Sweep(ctx); err != nil || got != (Swept{}) {
 			t.Errorf("second sweep: %+v, %v", got, err)
+		}
+	})
+}
+
+// TestSweepChats checks that a member's chats go ChatRetention after the
+// member was removed, unless they were added again.
+func TestSweepChats(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.DB) {
+		ctx := t.Context()
+		now := time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC)
+		hh, other := storetest.NewHousehold(t, db, "home"), storetest.NewHousehold(t, db, "other")
+		exec := func(query string, args ...any) {
+			t.Helper()
+			if err := db.System().Tx(ctx, func(ctx context.Context, q store.Querier) error {
+				_, err := q.Exec(ctx, query, args...)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Everyone wrote long ago: only the removal counts.
+		long := store.T(now.Add(-300 * 24 * time.Hour))
+		chat := func(household, user uuid.UUID) uuid.UUID {
+			id := store.NewID()
+			exec(`INSERT INTO assistant_conversations (id, household_id, user_id, opening, created_at, active_at) VALUES (?, ?, ?, 'Hi', ?, ?)`, id, household, user, long, long)
+			exec(`INSERT INTO assistant_turns (id, household_id, user_id, conversation_id, text, refs, status, reply, steps, actions, input_tokens, output_tokens, created_at, updated_at)
+				VALUES (?, ?, ?, ?, 'Hi', '[]', 'done', 'Hello', '[]', '[]', 0, 0, ?, ?)`, store.NewID(), household, user, id, long, long)
+			return id
+		}
+		// The member is removed from one household and stays in the other.
+		exec(`INSERT INTO memberships (household_id, user_id, role, created_at, updated_at) VALUES (?, ?, 'member', ?, ?)`, other.ID, hh.Member, long, long)
+		gone := chat(hh.ID, hh.Member)
+		kept := []uuid.UUID{chat(hh.ID, hh.Admin), chat(other.ID, hh.Member), chat(other.ID, other.Member)}
+		remove := func(at any) {
+			exec(`UPDATE memberships SET removed_at = ? WHERE household_id = ? AND user_id = ?`, at, hh.ID, hh.Member)
+		}
+		s := NewSweeper(db, slog.New(slog.DiscardHandler), func() time.Time { return now }, 0)
+		sweep := func(when string, want int64) {
+			t.Helper()
+			if got, err := s.Sweep(ctx); err != nil || got.Chats != want {
+				t.Fatalf("%s: %+v, %v; want %d chats", when, got, err, want)
+			}
+		}
+		sweep("a member", 0)
+		remove(store.T(now.Add(-ChatRetention + time.Minute)))
+		sweep("removed lately", 0)
+		now = now.Add(2 * time.Minute)
+		remove(nil)
+		sweep("added again", 0)
+		remove(store.T(now.Add(-ChatRetention - time.Minute)))
+		sweep("removed long ago", 1)
+
+		var left []uuid.UUID
+		if err := db.System().Read().Select(ctx, &left, `SELECT DISTINCT conversation_id FROM assistant_turns`); err != nil {
+			t.Fatal(err)
+		}
+		if len(left) != len(kept) || slices.Contains(left, gone) {
+			t.Errorf("messages of %v left, want those of %v", left, kept)
 		}
 	})
 }

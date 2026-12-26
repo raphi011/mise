@@ -1,11 +1,12 @@
-// The chat assistant: the panel, references with @, and sending. Without
-// this script the button is a link to /assistant, where the same form posts
-// the plain way.
+// The chat assistant: the panel and the Chat page, references with @, and
+// sending. Without this script the button is a link to that page, where the
+// same form posts the plain way.
 //
 // The conversation itself comes from the server, over a live stream that is
 // open while the panel is (or while an answer comes in). What this script
-// keeps for the next page (open or not, the draft and its references) stays
-// in this tab's sessionStorage, for this viewer only.
+// keeps for the next page (open or not, which chat, and each chat's draft
+// with its references) stays in this tab's sessionStorage, for this viewer
+// only.
 
 const root = document.documentElement;
 const viewer = root.dataset.viewer ?? "";
@@ -14,7 +15,12 @@ const KEY = "mise.assistant";
 function load() {
   try {
     const v = JSON.parse(sessionStorage.getItem(KEY) || "null");
-    if (v && v.viewer === viewer) return v;
+    if (v && v.viewer === viewer) {
+      if (v.chats) return v;
+      // From before there were several chats.
+      const { draft = "", refs = [], removed = [], dropped = [], pending = null, open = false } = v;
+      return { open, chats: { "": { draft, refs, removed, dropped, pending } } };
+    }
     sessionStorage.removeItem(KEY); // someone else's
   } catch {
     // No storage: the panel starts closed and empty on every page.
@@ -22,21 +28,39 @@ function load() {
   return {};
 }
 
-// refs are the picked @names in the draft, as {value, at}: at is where the
-// name's @ is. removed are the keys of what pages are about that the member
-// took off, for as long as the conversation lasts, dropped those of other
-// references taken off this message. pending is the last message sent
-// without an answer yet, as {id, text, refs}.
-const state = { viewer, open: false, busy: false, news: false, draft: "", refs: [], removed: [], dropped: [], pending: null, ...load() };
-state.refs = state.refs.filter((m) => typeof m === "object");
+// chat is the id of the panel's chat, empty for the member's latest, which
+// the server knows. next is the id of the chat that is not started yet: it
+// becomes one with its first message. chats holds what belongs to each chat.
+const defaults = () => ({ viewer, open: false, busy: false, news: false, chat: "", next: "", chats: {} });
+const state = { ...defaults(), ...load() };
+
+// Of one chat, refs are the picked @names in the draft, as {value, at}: at
+// is where the name's @ is. removed are the keys of what pages are about
+// that the member took off, for as long as the conversation lasts, dropped
+// those of other references taken off this message. pending is the last
+// message sent without an answer yet, as {id, text, refs}.
+const blank = () => ({ draft: "", refs: [], removed: [], dropped: [], pending: null });
+const isBlank = (c) => !c.draft && !c.pending && c.removed.length === 0;
 
 function save() {
   try {
-    sessionStorage.setItem(KEY, JSON.stringify(state));
+    const chats = Object.fromEntries(Object.entries(state.chats).filter(([, c]) => !isBlank(c)));
+    sessionStorage.setItem(KEY, JSON.stringify({ ...state, chats }));
   } catch {
     // Not kept.
   }
 }
+
+const chatHref = (id) => `/assistant/chats/${id}`;
+
+// A deleted chat takes its draft along.
+document.addEventListener("submit", (e) => {
+  const id = e.target.dataset?.chatDelete;
+  if (!id) return;
+  delete state.chats[id];
+  if (state.chat === id) state.chat = "";
+  save();
+});
 
 // newID is a random UUID. crypto.randomUUID needs HTTPS.
 function newID() {
@@ -74,6 +98,15 @@ function carried(marks, old, text, caret) {
     .filter((m) => stands(m, text));
 }
 
+// freshChat is the id for a new chat: that of one begun but not sent in this
+// tab, else a new one. A copied tab has this tab's state, so an unused id
+// may already be a chat over there.
+function freshChat() {
+  const begun = state.chats[state.next];
+  if (!state.next || !begun || isBlank(begun)) state.next = newID();
+  return state.next;
+}
+
 function setup(box) {
   const $ = (sel) => box.querySelector(sel);
   const dock = box.dataset.assistant === "dock";
@@ -93,8 +126,102 @@ function setup(box) {
   const touch = matchMedia("(pointer: coarse)");
   const phone = matchMedia("(max-width: 767px)");
 
-  const isOpen = () => !dock || state.open;
+  // On phones the list's page keeps the new chat beside it hidden.
+  const isOpen = () => (dock ? state.open : box.offsetParent !== null);
   const say = (text) => (status.textContent = text);
+
+  // ---- The chat ----
+
+  let chat = dock ? state.chat : box.dataset.chat;
+  if (!dock && "new" in box.dataset) chat = freshChat();
+  // mine is what this tab keeps of it.
+  let mine = (state.chats[chat] ??= blank());
+  let titled = !dock && chat === state.next; // its title is still to come
+  let over = false; // deleted, on its own page
+
+  const isNew = () => chat !== "" && chat === state.next;
+
+  // named puts the chat's id where the forms and links need it.
+  function named() {
+    form.elements.chat.value = chat;
+    form.elements.new.value = isNew() ? "1" : "";
+    $("#assistant-stop").elements.chat.value = chat;
+    const full = $("[data-assistant-full]");
+    if (!full) return;
+    const about = current && !mine.removed.includes(current.key) ? `?ref=${encodeURIComponent(current.key)}` : "";
+    full.href = (chat === "" ? "/assistant/current" : isNew() ? "/assistant/new" : chatHref(chat)) + about;
+  }
+
+  // use makes id the chat shown here. What was typed before the server said
+  // which chat it is goes along.
+  function use(id) {
+    const typed = chat === "" && id !== "" && !isBlank(mine) ? mine : null;
+    if (typed) delete state.chats[""];
+    chat = id;
+    mine = typed ?? state.chats[id] ?? blank();
+    state.chats[id] = mine;
+    if (dock) state.chat = id;
+    save();
+    if (field.value !== mine.draft && !typed) field.value = mine.draft;
+    named();
+    size();
+    drawChips();
+  }
+
+  // turnTo shows another chat in the panel.
+  function turnTo(id) {
+    closeList();
+    unlock();
+    running = null;
+    state.busy = false;
+    box.classList.remove("assistant--busy");
+    for (const part of ["#assistant-more", "#assistant-older", "#assistant-elsewhere", "#assistant-note"]) $(part).replaceChildren();
+    const el = log();
+    el.replaceChildren();
+    el.removeAttribute("data-running");
+    el.removeAttribute("data-gone");
+    // A new chat is known to be empty.
+    el.toggleAttribute("data-loading", id === "" || id !== state.next);
+    stick = true;
+    use(id);
+    restart();
+  }
+
+  // started runs once the server has the first message of a new chat.
+  function started() {
+    if (isNew()) state.next = "";
+    state.chat = chat;
+    save();
+    named();
+    if (dock || location.pathname === chatHref(chat)) return;
+    history.replaceState(history.state, "", chatHref(chat));
+    delete box.dataset.home;
+    document.querySelector(".chats--home")?.classList.remove("chats--home");
+  }
+
+  // gone runs when the chat was deleted, in another tab maybe. The panel
+  // goes on with a new one, says so and takes along what was typed: in an
+  // older chat it would be sent to the wrong place.
+  function gone() {
+    const left = mine;
+    delete state.chats[chat];
+    if (state.chat === chat) state.chat = "";
+    if (dock) {
+      const next = freshChat();
+      if (left.draft) {
+        const other = state.chats[next] ?? blank();
+        const gap = other.draft ? "\n\n" : "";
+        const moved = (m) => ({ ...m, at: m.at + left.draft.length + gap.length });
+        state.chats[next] = { ...left, pending: null, draft: left.draft + gap + other.draft, refs: [...left.refs, ...other.refs.map(moved)] };
+      }
+      turnTo(next);
+      note().textContent = word("gone");
+      return;
+    }
+    over = true;
+    save();
+    follow();
+  }
 
   // ---- The stream ----
 
@@ -105,14 +232,32 @@ function setup(box) {
 
   // follow keeps the stream open while there is something to follow.
   function follow() {
-    const want = (isOpen() || state.busy) && !signedOut;
+    const want = (!dock || isOpen() || state.busy) && !signedOut && !over;
     if (want && !stream) {
       stream = $("[data-assistant-stream]").content.firstElementChild.cloneNode(true);
+      const q = new URLSearchParams();
+      if (chat) q.set("chat", chat);
+      if (isNew()) q.set("new", "1");
+      const first = log().querySelector("[data-turn]");
+      if (first) q.set("from", first.id.slice("turn-".length));
+      if (!dock) {
+        q.set("view", "page");
+        q.set("chats", box.dataset.chats);
+      }
+      stream.dataset.url += `&${q}`;
       box.append(stream);
     } else if (!want && stream) {
       stream.remove();
       stream = null;
     }
+  }
+
+  function restart() {
+    stream?.remove();
+    stream = null;
+    clearTimeout(retryTimer);
+    retries = 0;
+    follow();
   }
 
   // The server ends streams when it restarts and when a session has too
@@ -145,7 +290,30 @@ function setup(box) {
   // changed runs after every patch of the log.
   function changed() {
     if (log().hasAttribute("data-loading")) return;
+    const theirs = log().dataset.chat ?? "";
+    if (chat === "") {
+      // The server picked the latest, or there is none yet. A message on
+      // its way starts one.
+      if (theirs) {
+        use(theirs);
+      } else if (!sending) {
+        use(freshChat());
+        restart();
+      }
+    } else if (theirs !== chat) {
+      return; // sent before this chat was shown
+    }
+    if (log().hasAttribute("data-gone")) {
+      gone();
+      return;
+    }
+    if (theirs && isNew() && log().querySelector("[data-turn]")) started();
+    if (titled && !isNew() && log().querySelector("[data-turn]")) {
+      titled = false;
+      document.title = `${document.getElementById("page-title").textContent} · mise`;
+    }
     arrived();
+    settle();
     const now = log().dataset.running ?? null;
     if (now !== running) {
       const before = running;
@@ -162,13 +330,38 @@ function setup(box) {
     } else if (state.busy && !now && !isOpen()) {
       news(); // it finished between two pages
     }
-    if (state.busy !== Boolean(now)) {
+    // The page may show another chat than the panel does.
+    if (state.chat === chat && state.busy !== Boolean(now)) {
       state.busy = Boolean(now);
       save();
     }
-    box.classList.toggle("assistant--busy", state.busy);
+    box.classList.toggle("assistant--busy", Boolean(now));
     if (stick && isOpen()) toEnd();
     follow();
+  }
+
+  // settle keeps what is on screen in place when older messages come in
+  // above it.
+  let kept = null;
+  box.addEventListener(
+    "click",
+    (e) => {
+      if (!e.target.closest("[data-assistant-older]")) return;
+      const turn = box.querySelector("[data-turn]");
+      if (turn) kept = { turn, top: turn.getBoundingClientRect().top };
+    },
+    true,
+  );
+
+  function settle() {
+    if (!kept || box.querySelector("[data-turn]") === kept.turn) return;
+    stick = false;
+    scroller.scrollTop += kept.turn.getBoundingClientRect().top - kept.top;
+    if (document.activeElement === document.body) {
+      kept.turn.tabIndex = -1;
+      kept.turn.focus({ preventScroll: true });
+    }
+    kept = null;
   }
 
   // news marks the button when an answer came in while the panel is closed.
@@ -194,8 +387,8 @@ function setup(box) {
   // refs are the message's references: what the page is about, unless it
   // was removed here, and those picked with @.
   const refs = () => {
-    const all = state.refs.map((m) => parseRef(m.value));
-    if (current && !state.removed.includes(current.key)) all.unshift(current);
+    const all = mine.refs.map((m) => parseRef(m.value));
+    if (current && !mine.removed.includes(current.key)) all.unshift(current);
     return all.filter((r, i) => all.findIndex((o) => o.key === r.key) === i);
   };
 
@@ -217,7 +410,7 @@ function setup(box) {
         return li;
       }),
       // The server leaves these out even where the text still names them.
-      ...[...state.removed, ...state.dropped].map((key) => {
+      ...[...mine.removed, ...mine.dropped].map((key) => {
         const li = document.createElement("li");
         li.hidden = true;
         const input = document.createElement("input");
@@ -232,11 +425,11 @@ function setup(box) {
   // is a name picked with it.
   function edit(from, to, text, how, mark) {
     const by = text.length - (to - from);
-    const marks = state.refs.filter((m) => m.at < from || m.at >= to).map((m) => (m.at < from ? m : { ...m, at: m.at + by }));
+    const marks = mine.refs.filter((m) => m.at < from || m.at >= to).map((m) => (m.at < from ? m : { ...m, at: m.at + by }));
     if (mark) marks.push(mark);
     field.setRangeText(text, from, to, how);
-    state.refs = marks.filter((m) => stands(m, field.value)).sort((a, b) => a.at - b.at);
-    state.draft = field.value;
+    mine.refs = marks.filter((m) => stands(m, field.value)).sort((a, b) => a.at - b.at);
+    mine.draft = field.value;
     save();
     size();
     drawChips();
@@ -244,17 +437,17 @@ function setup(box) {
 
   // drop removes a reference. Its name stays in the text as a plain word.
   function drop(ref) {
-    if (ref.key === current?.key) state.removed.push(ref.key);
-    else state.dropped.push(ref.key);
-    const mine = state.refs.filter((m) => parseRef(m.value).key === ref.key);
-    for (const m of mine.reverse()) edit(m.at, m.at + 1, "", "preserve");
+    if (ref.key === current?.key) mine.removed.push(ref.key);
+    else mine.dropped.push(ref.key);
+    const named = mine.refs.filter((m) => parseRef(m.value).key === ref.key);
+    for (const m of named.reverse()) edit(m.at, m.at + 1, "", "preserve");
     save();
     drawChips();
   }
 
   function pick(ref) {
-    state.removed = state.removed.filter((k) => k !== ref.key);
-    state.dropped = state.dropped.filter((k) => k !== ref.key);
+    mine.removed = mine.removed.filter((k) => k !== ref.key);
+    mine.dropped = mine.dropped.filter((k) => k !== ref.key);
     const from = token.start;
     const to = field.selectionStart;
     const space = /^\s/.test(field.value.slice(to));
@@ -286,7 +479,7 @@ function setup(box) {
     const m = /(^|[\s([{"'„“])@([^\n@]{0,60})$/.exec(text);
     if (!m || /^\s/.test(m[2])) return null;
     const start = text.length - m[2].length - 1;
-    if (state.refs.some((r) => r.at === start)) return null; // picked already
+    if (mine.refs.some((r) => r.at === start)) return null; // picked already
     return { start, query: m[2] };
   }
 
@@ -320,7 +513,7 @@ function setup(box) {
   let dead = null;
 
   async function ask() {
-    const mine = ++asked;
+    const turn = ++asked;
     const t = token;
     if (!t) return;
     let found = [];
@@ -338,7 +531,7 @@ function setup(box) {
     } catch {
       // No connection: no suggestions.
     }
-    if (mine !== asked || token !== t) return;
+    if (turn !== asked || token !== t) return;
     const key = entered;
     found = found.map((f) => ({ ...parseRef(f.value), detail: f.detail }));
     // What the page is about can be put back after it was removed.
@@ -425,12 +618,12 @@ function setup(box) {
   // typed runs after every change of the text by the member.
   function typed() {
     size();
-    if (state.draft === field.value) return;
-    const before = state.refs.length;
-    state.refs = carried(state.refs, state.draft, field.value, field.selectionEnd);
-    state.draft = field.value;
+    if (mine.draft === field.value) return;
+    const before = mine.refs.length;
+    mine.refs = carried(mine.refs, mine.draft, field.value, field.selectionEnd);
+    mine.draft = field.value;
     save();
-    if (state.refs.length !== before) drawChips();
+    if (mine.refs.length !== before) drawChips();
   }
 
   field.addEventListener("input", (e) => {
@@ -438,7 +631,7 @@ function setup(box) {
     // The space added after a picked name gives way to punctuation.
     const at = field.selectionStart;
     const ends = (m) => m.at + 1 + parseRef(m.value).label.length;
-    if (e.inputType === "insertText" && /^[.,;:!?)]$/.test(e.data ?? "") && field.value[at - 2] === " " && state.refs.some((m) => ends(m) === at - 2)) {
+    if (e.inputType === "insertText" && /^[.,;:!?)]$/.test(e.data ?? "") && field.value[at - 2] === " " && mine.refs.some((m) => ends(m) === at - 2)) {
       edit(at - 2, at, e.data, "end");
     }
     suggest();
@@ -532,7 +725,7 @@ function setup(box) {
   form.addEventListener(
     "submit",
     (e) => {
-      if (sending || state.busy || field.value.trim() === "") {
+      if (sending || log().dataset.running || field.value.trim() === "") {
         e.preventDefault();
         e.stopImmediatePropagation();
         return;
@@ -542,9 +735,10 @@ function setup(box) {
       // not answered twice. A changed one is another message.
       const text = field.value;
       const about = [...form.querySelectorAll('[name="ref"], [name="removed"]')].map((i) => `${i.name}=${i.value}`).join("\n");
-      if (state.pending?.text !== text || state.pending.refs !== about) state.pending = { id: newID(), text, refs: about };
+      if (mine.pending?.text !== text || mine.pending.refs !== about) mine.pending = { id: newID(), text, refs: about };
       save();
-      id.value = state.pending.id;
+      named();
+      id.value = mine.pending.id;
       form.sending = new AbortController();
       clearTimeout(sendTimer);
       sendTimer = setTimeout(() => {
@@ -572,10 +766,18 @@ function setup(box) {
   // taken empties the form once the server has the message.
   function taken() {
     unlock();
-    state.pending = null;
-    state.refs = [];
-    state.dropped = [];
-    state.draft = field.value = "";
+    // Which chat, when this side did not know yet.
+    const { chat: where } = note().dataset;
+    if (where && chat === "") {
+      delete state.chats[""];
+      mine = blank();
+      use(where);
+    }
+    if (chat) started();
+    mine.pending = null;
+    mine.refs = [];
+    mine.dropped = [];
+    mine.draft = field.value = "";
     note().textContent = "";
     save();
     size();
@@ -585,14 +787,14 @@ function setup(box) {
   // arrived looks for the message in the conversation, which tells as well
   // as the answer that the server has it, and often sooner.
   function arrived() {
-    const p = state.pending;
+    const p = mine.pending;
     if (!p || !document.getElementById(`turn-${p.id}`)) return;
     if (sending || field.value === p.text) {
       taken();
       form.sending?.abort();
     } else {
       // Changed since: what is in the field is another message.
-      state.pending = null;
+      mine.pending = null;
       save();
     }
   }
@@ -601,7 +803,7 @@ function setup(box) {
   // carries its id), refused with a reason, or is lost.
   function sent() {
     if (!sending) return;
-    if (note().dataset.sent === state.pending?.id) {
+    if (note().dataset.sent === mine.pending?.id) {
       taken();
       return;
     }
@@ -610,7 +812,7 @@ function setup(box) {
     if (lost) {
       note().textContent = word("failed");
     } else {
-      state.pending = null;
+      mine.pending = null;
       save();
       if (!note().textContent.trim()) note().textContent = word("failed");
     }
@@ -637,18 +839,14 @@ function setup(box) {
       if (type === "finished") setTimeout(sent);
       return;
     }
+    if (el instanceof HTMLFormElement && el.dataset.assistantDecide) {
+      if (type === "started") el.setAttribute("aria-busy", "true");
+      if (type === "finished") el.removeAttribute("aria-busy");
+    }
     // The buttons of a decided card are gone; the outcome is what matters.
     if (type === "finished" && el instanceof HTMLFormElement && el.dataset.assistantDecide) {
       const card = document.getElementById(`actions-${el.dataset.assistantDecide}`);
       if (document.activeElement === document.body) card?.focus({ preventScroll: true });
-    }
-    if (type === "finished" && el?.matches?.("[data-assistant-clear]")) {
-      note().textContent = "";
-      state.removed = [];
-      state.pending = null;
-      save();
-      drawChips();
-      if (isOpen()) field.focus();
     }
   });
 
@@ -709,6 +907,12 @@ function setup(box) {
       e.preventDefault();
       show(true, "click");
     });
+    $("[data-assistant-new]").addEventListener("click", () => {
+      if (sending) return;
+      const next = freshChat();
+      if (chat !== next) turnTo(next);
+      field.focus();
+    });
     $("[data-assistant-close]").addEventListener("click", () => show(false, "click"));
     panel.addEventListener("keydown", (e) => {
       if (e.key !== "Escape" || e.isComposing) return;
@@ -729,13 +933,13 @@ function setup(box) {
     window.addEventListener("pageshow", (e) => {
       if (!e.persisted) return;
       // Written on another page since, or sent there.
-      Object.assign(state, { draft: "", refs: [], removed: [], dropped: [], pending: null }, load());
-      field.value = state.draft;
-      unlock();
-      closeList();
-      drawChips();
-      size();
+      Object.assign(state, defaults(), load());
+      turnTo(state.chat);
       show(state.open);
+    });
+  } else {
+    window.addEventListener("pageshow", (e) => {
+      if (e.persisted) location.reload();
     });
   }
 
@@ -745,19 +949,26 @@ function setup(box) {
   $("[data-assistant-ideas]").hidden = false;
   id.value = "";
   field.disabled = false;
-  if (dock || !field.value) field.value = state.draft;
+  if (dock || !field.value) field.value = mine.draft;
+  // From here on the panel goes on with the chat opened here.
+  if (!dock && !isNew()) state.chat = chat;
+  named();
   running = log().dataset.running ?? null;
   // Picked with JavaScript off, or on another page.
   drawChips();
-  box.classList.toggle("assistant--busy", state.busy);
+  box.classList.toggle("assistant--busy", dock ? state.busy : running !== null);
   if (dock) {
     show(state.open);
     if (state.news) news();
   } else {
+    state.busy = running !== null && state.chat === chat;
+    state.news = false;
     typed();
+    save();
     arrived();
     follow();
-    toEnd();
+    if (isOpen() && !location.hash) toEnd();
+    if (isNew() && !("home" in box.dataset) && !touch.matches) field.focus();
   }
 }
 

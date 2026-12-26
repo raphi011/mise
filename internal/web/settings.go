@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/raphi011/mise/internal/assistant"
 	"github.com/raphi011/mise/internal/auth"
 	"github.com/raphi011/mise/internal/buildinfo"
 	"github.com/raphi011/mise/internal/groceries"
@@ -274,6 +275,17 @@ func (s *Server) renderAccount(w http.ResponseWriter, r *http.Request, status in
 			return
 		}
 		v.SSO = &ui.SSOLink{Name: s.cfg.OIDC.Name, Linked: linked, CanLink: s.ssoAvailable()}
+	}
+	if !s.assistantOn(ctx) {
+		sc, err := s.db.Scope(ctx)
+		if err == nil {
+			_, err = s.assistant.Latest(ctx, sc, id.UserID)
+		}
+		if err != nil && !errors.Is(err, assistant.ErrNoConversation) {
+			s.serverError(w, r, err)
+			return
+		}
+		v.Chats = err == nil
 	}
 	loc := location(id)
 	for _, sess := range sessions {

@@ -311,7 +311,7 @@ func (r *run) finish(ctx context.Context, i int, state ai.StepState, out ToolOut
 		if out.Label != "" {
 			st.Label = truncate(out.Label, maxLabel)
 		}
-		st.Ref, st.Before = out.Ref, truncate(out.Before, maxLabel)
+		st.Ref, st.Before, st.Photos = out.Ref, truncate(out.Before, maxLabel), out.Photos
 	})
 	r.save(ctx)
 }

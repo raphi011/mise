@@ -1,11 +1,13 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,25 +22,26 @@ import (
 const writeTimeout = 10 * time.Second
 
 type turnRow struct {
-	ID           uuid.UUID
-	Text         string
-	Refs         string
-	Status       Status
-	Reply        string
-	Steps        string
-	Actions      string
-	ErrorCode    *string
-	ErrorDetail  *string
-	InputTokens  int
-	OutputTokens int
-	CreatedAt    store.Time
+	ID             uuid.UUID
+	ConversationID uuid.UUID
+	Text           string
+	Refs           string
+	Status         Status
+	Reply          string
+	Steps          string
+	Actions        string
+	ErrorCode      *string
+	ErrorDetail    *string
+	InputTokens    int
+	OutputTokens   int
+	CreatedAt      store.Time
 }
 
-const turnSelect = `SELECT id, text, refs, status, reply, steps, actions, error_code, error_detail,
+const turnSelect = `SELECT id, conversation_id, text, refs, status, reply, steps, actions, error_code, error_detail,
 	input_tokens, output_tokens, created_at FROM assistant_turns WHERE household_id = ? AND user_id = ?`
 
 func (r turnRow) turn() (Turn, error) {
-	t := Turn{ID: r.ID, Text: r.Text, Status: r.Status, Reply: r.Reply, InputTokens: r.InputTokens, OutputTokens: r.OutputTokens,
+	t := Turn{ID: r.ID, Conversation: r.ConversationID, Text: r.Text, Status: r.Status, Reply: r.Reply, InputTokens: r.InputTokens, OutputTokens: r.OutputTokens,
 		CreatedAt: r.CreatedAt.Time}
 	if r.ErrorCode != nil {
 		t.ErrorCode = ai.ErrorCode(*r.ErrorCode)
@@ -66,37 +69,65 @@ func encode[T any](v []T) (string, error) {
 	return string(b), err
 }
 
-func (s *Service) list(ctx context.Context, sc store.Scoped, user uuid.UUID) ([]Turn, error) {
+func (s *Service) list(ctx context.Context, sc store.Scoped, user, conversation uuid.UUID, p Page) (turns []Turn, older bool, err error) {
 	var rows []turnRow
-	if err := sc.Read().Select(ctx, &rows, turnSelect+` ORDER BY created_at, id`, sc.HouseholdID(), user); err != nil {
-		return nil, fmt.Errorf("assistant: turns: %w", err)
-	}
-	out := make([]Turn, len(rows))
-	for i, r := range rows {
-		var err error
-		if out[i], err = r.turn(); err != nil {
-			return nil, err
+	hh := sc.HouseholdID()
+	// at is where a turn of this conversation stands in it.
+	const at = `(SELECT created_at, id FROM assistant_turns WHERE household_id = ? AND user_id = ? AND conversation_id = ? AND id = ?)`
+	if p.Since != uuid.Nil {
+		err := sc.Read().Select(ctx, &rows, turnSelect+` AND conversation_id = ? AND (created_at, id) >= `+at+` ORDER BY created_at, id`,
+			hh, user, conversation, hh, user, conversation, p.Since)
+		if err != nil {
+			return nil, false, fmt.Errorf("assistant: turns: %w", err)
 		}
 	}
-	return out, nil
+	if len(rows) == 0 {
+		query, args := turnSelect+` AND conversation_id = ?`, []any{hh, user, conversation}
+		if p.Before != uuid.Nil {
+			query, args = query+` AND (created_at, id) < `+at, append(args, hh, user, conversation, p.Before)
+		}
+		// One more tells whether there are older ones.
+		if err := sc.Read().Select(ctx, &rows, query+` ORDER BY created_at DESC, id DESC LIMIT ?`, append(args, p.Limit+1)...); err != nil {
+			return nil, false, fmt.Errorf("assistant: turns: %w", err)
+		}
+		if older = len(rows) > p.Limit; older {
+			rows = rows[:p.Limit]
+		}
+		slices.Reverse(rows)
+	}
+	turns = make([]Turn, len(rows))
+	for i, r := range rows {
+		if turns[i], err = r.turn(); err != nil {
+			return nil, false, err
+		}
+	}
+	return turns, older, nil
 }
 
 // get returns a turn as stored, with its actions as the exact text the
 // table holds, for swapActions.
 func (s *Service) get(ctx context.Context, sc store.Scoped, user, id uuid.UUID) (Turn, string, error) {
-	var row turnRow
-	err := sc.Read().Get(ctx, &row, turnSelect+` AND id = ?`, sc.HouseholdID(), user, id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Turn{}, "", ErrNotFound
-	}
-	if err != nil {
-		return Turn{}, "", fmt.Errorf("assistant: turn: %w", err)
-	}
-	t, err := row.turn()
+	t, row, err := s.getRow(ctx, sc, user, id)
 	return t, row.Actions, err
 }
 
-func (s *Service) insert(ctx context.Context, sc store.Scoped, user uuid.UUID, t Turn) error {
+func (s *Service) getRow(ctx context.Context, sc store.Scoped, user, id uuid.UUID) (Turn, turnRow, error) {
+	var row turnRow
+	err := sc.Read().Get(ctx, &row, turnSelect+` AND id = ?`, sc.HouseholdID(), user, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Turn{}, row, ErrNotFound
+	}
+	if err != nil {
+		return Turn{}, row, fmt.Errorf("assistant: turn: %w", err)
+	}
+	t, err := row.turn()
+	return t, row, err
+}
+
+// insert stores a new turn. fresh creates its conversation unless it
+// exists; otherwise one that is gone, or someone else's, is
+// ErrNoConversation.
+func (s *Service) insert(ctx context.Context, sc store.Scoped, user uuid.UUID, t Turn, fresh bool) error {
 	refs, err := encode(t.Refs)
 	if err != nil {
 		return err
@@ -107,16 +138,31 @@ func (s *Service) insert(ctx context.Context, sc store.Scoped, user uuid.UUID, t
 	}
 	at := store.T(t.CreatedAt)
 	return sc.Tx(ctx, func(ctx context.Context, q store.Querier) error {
-		_, err := q.Exec(ctx, `INSERT INTO assistant_turns (id, household_id, user_id, text, refs, status, reply, steps, actions,
+		if fresh {
+			if _, err := q.Exec(ctx, `INSERT INTO assistant_conversations (id, household_id, user_id, opening, created_at, active_at)
+				VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+				t.Conversation, sc.HouseholdID(), user, opening(t.Text), at, at); err != nil {
+				return err
+			}
+		}
+		res, err := q.Exec(ctx, `UPDATE assistant_conversations SET active_at = ? WHERE household_id = ? AND user_id = ? AND id = ?`,
+			at, sc.HouseholdID(), user, t.Conversation)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return cmp.Or(err, ErrNoConversation)
+		}
+		_, err = q.Exec(ctx, `INSERT INTO assistant_turns (id, household_id, user_id, conversation_id, text, refs, status, reply, steps, actions,
 				input_tokens, output_tokens, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, '', ?, '[]', 0, 0, ?, ?)`,
-			t.ID, sc.HouseholdID(), user, t.Text, refs, string(t.Status), steps, at, at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, '[]', 0, 0, ?, ?)`,
+			t.ID, sc.HouseholdID(), user, t.Conversation, t.Text, refs, string(t.Status), steps, at, at)
 		return err
 	})
 }
 
 // save writes what a run has done so far. The row may be gone: the member
-// started a new chat.
+// deleted the conversation.
 func (s *Service) save(ctx context.Context, sc store.Scoped, user uuid.UUID, t Turn) error {
 	steps, err := encode(t.Steps)
 	if err != nil {
@@ -160,13 +206,6 @@ func (s *Service) swapActions(ctx context.Context, sc store.Scoped, user uuid.UU
 		return err
 	})
 	return n > 0, err
-}
-
-func (s *Service) deleteAll(ctx context.Context, sc store.Scoped, user uuid.UUID) error {
-	return sc.Tx(ctx, func(ctx context.Context, q store.Querier) error {
-		_, err := q.Exec(ctx, `DELETE FROM assistant_turns WHERE household_id = ? AND user_id = ?`, sc.HouseholdID(), user)
-		return err
-	})
 }
 
 // storable makes model text safe for both engines: Postgres stores neither

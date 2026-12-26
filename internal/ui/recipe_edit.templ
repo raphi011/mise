@@ -227,7 +227,7 @@ templ RecipeEdit(p Page, v RecipeEditView) {
 							@iconPhoto()
 						</span>
 					</div>
-					<input type="hidden" name="photo" value={ v.Photo }/>
+					<input type="hidden" name="photo_change" value={ v.Form.Value("photo_change") }/>
 					<div class="photo-drop__actions">
 						// Before the file input: reading stops at a photo past
 						// the size limit, and a tick after it would be lost.

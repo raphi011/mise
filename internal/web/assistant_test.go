@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"os"
@@ -22,7 +23,27 @@ import (
 	"github.com/raphi011/mise/internal/ui"
 )
 
-// settled waits until nothing is being answered.
+func (e *assistantEnv) turnsOf(t *testing.T, chat uuid.UUID) []assistant.Turn {
+	t.Helper()
+	turns, _, err := e.s.assistant.Turns(e.ctx, e.sc, e.user, chat, assistant.Page{Limit: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return turns
+}
+
+// latest is the id of the latest chat.
+func (e *assistantEnv) latest(t *testing.T) string {
+	t.Helper()
+	c, err := e.s.assistant.Latest(e.ctx, e.sc, e.user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c.ID.String()
+}
+
+// settled waits until nothing is being answered and returns the latest
+// chat.
 func (e *assistantEnv) settled(t *testing.T) []assistant.Turn {
 	t.Helper()
 	for end := time.Now().Add(liveDeadline); ; time.Sleep(5 * time.Millisecond) {
@@ -33,11 +54,14 @@ func (e *assistantEnv) settled(t *testing.T) []assistant.Turn {
 			t.Fatal("still answering")
 		}
 	}
-	turns, err := e.s.assistant.Turns(e.ctx, e.sc, e.user)
+	c, err := e.s.assistant.Latest(e.ctx, e.sc, e.user)
+	if errors.Is(err, assistant.ErrNoConversation) {
+		return nil
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	return turns
+	return e.turnsOf(t, c.ID)
 }
 
 // blocks is a model call that lasts until the returned function is called.
@@ -66,45 +90,47 @@ func mustLack(t *testing.T, what, body string, bad ...string) {
 
 var actionField = regexp.MustCompile(`name="action" value="([^"]+)"`)
 
-// The whole conversation without JavaScript: ask, confirm, dismiss, clear.
+// The whole conversation without JavaScript: ask, confirm, dismiss, delete.
 func TestAssistantPlain(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, db *store.DB) {
 		e := newAssistantEnv(t, db)
 		dal := createRecipe(t, e.anna, soup("Dal"))
 
-		body := e.anna.get("/assistant?ref=recipe:"+dal).expect(t, "page", 200).body
+		body := e.anna.get("/assistant/new?ref=recipe:"+dal).expect(t, "page", 200).body
 		mustContain(t, "page", body, `value="recipe:`+dal+`:Dal"`, `action="/assistant/messages"`)
 		mustLack(t, "page", body, `id="assistant-open"`)
 
 		e.model.play(calls("delete_recipe", with(map[string]any{"id": dal})), says("Shall I?"))
 		id := uuid.NewString()
 		p := e.anna.post("/assistant/messages", url.Values{"id": {id}, "text": {"Delete @dal, please"}, "current": {"recipe:" + dal + ":Dal"}})
-		p.expect(t, "send", 303, "/assistant?ref=recipe%3A"+dal+"#turn-"+id)
 		turns := e.settled(t)
+		chat := "/assistant/chats/" + turns[0].Conversation.String()
+		p.expect(t, "send", 303, chat+"?ref=recipe%3A"+dal+"#turn-"+id)
 		if len(turns) != 1 || len(turns[0].Refs) != 1 || turns[0].Refs[0].ID != dal {
 			t.Fatalf("turns %+v", turns)
 		}
-		body = e.anna.get("/assistant").body
+		body = e.anna.get(chat).body
 		mustContain(t, "pending", body, "Delete @dal, please", "Shall I?", "/assistant/turns/"+id+"/confirm", "/assistant/turns/"+id+"/dismiss")
 		if got := actionField.FindAllStringSubmatch(body, -1); len(got) != 2 || got[0][1] != turns[0].Actions[0].ID || got[1][1] != got[0][1] {
 			t.Errorf("action fields %v, want %s in both forms", got, turns[0].Actions[0].ID)
 		}
 
 		form := url.Values{"action": {turns[0].Actions[0].ID}}
-		e.anna.post("/assistant/turns/"+id+"/dismiss", form).expect(t, "dismiss", 303, "/assistant#turn-"+id)
-		mustLack(t, "dismissed", e.anna.get("/assistant").body, "/confirm")
+		e.anna.post("/assistant/turns/"+id+"/dismiss", form).expect(t, "dismiss", 303, chat+"#turn-"+id)
+		mustLack(t, "dismissed", e.anna.get(chat).body, "/confirm")
 		mustContain(t, "library after dismissing", e.anna.get("/recipes").body, ">Dal<")
 
 		e.model.play(calls("delete_recipe", with(map[string]any{"id": dal})), says("Again?"))
 		again := e.ask(t, "again")
 		form = url.Values{"action": {again.Actions[0].ID}}
 		for range 2 { // a double click is harmless
-			e.anna.post("/assistant/turns/"+again.ID.String()+"/confirm", form).expect(t, "confirm", 303, "/assistant#turn-"+again.ID.String())
+			e.anna.post("/assistant/turns/"+again.ID.String()+"/confirm", form).expect(t, "confirm", 303, chat+"#turn-"+again.ID.String())
 		}
 		mustLack(t, "library after confirming", e.anna.get("/recipes").body, ">Dal<")
 
-		e.anna.post("/assistant/clear", nil).expect(t, "clear", 303, "/assistant")
-		mustLack(t, "cleared", e.anna.get("/assistant").body, "Again?")
+		e.anna.post(chat+"/delete", nil).expect(t, "delete", 303, "/assistant")
+		mustLack(t, "deleted", e.anna.get("/assistant").body, "Delete dal, please")
+		e.anna.get(chat).expect(t, "the deleted chat", 404)
 	})
 }
 
@@ -129,14 +155,15 @@ func TestAssistantDatastar(t *testing.T) {
 	mustContain(t, "busy", e.anna.datastar("POST", "/assistant/messages", busy).body, i18n.T(en, "assistant.error.busy"))
 	p := e.anna.post("/assistant/messages", busy).expect(t, "busy, plain", 409)
 	// The text stays, so the page must not reload itself.
-	mustContain(t, "busy, plain", p.body, ">More</textarea>", `<a href="/assistant">`)
+	chat := "/assistant/chats/" + e.latest(t)
+	mustContain(t, "busy, plain", p.body, ">More</textarea>", `<a href="`+chat+`">`)
 	mustLack(t, "busy, plain", p.body, `http-equiv="refresh"`)
 	// The page that does reload takes no text meanwhile.
 	field := regexp.MustCompile(`<textarea[^>]*>`)
-	if tag := field.FindString(e.anna.get("/assistant").body); !strings.Contains(tag, " disabled") {
+	if tag := field.FindString(e.anna.get(chat).body); !strings.Contains(tag, " disabled") {
 		t.Errorf("field while waiting: %s", tag)
 	}
-	mustContain(t, "waiting", e.anna.get("/assistant").body, `http-equiv="refresh"`)
+	mustContain(t, "waiting", e.anna.get(chat).body, `http-equiv="refresh"`)
 	mustLack(t, "busy, plain", field.FindString(p.body), " disabled")
 
 	release()
@@ -154,8 +181,10 @@ func TestAssistantDatastar(t *testing.T) {
 	e.model.play(hold)
 	e.anna.datastar("POST", "/assistant/messages", url.Values{"id": {uuid.NewString()}, "text": {"Long"}})
 	time.AfterFunc(50*time.Millisecond, release) // the model takes its time to notice
-	mustContain(t, "stop", e.anna.datastar("POST", "/assistant/stop", nil).body, `id="assistant-log"`)
-	mustLack(t, "clear", e.anna.datastar("POST", "/assistant/clear", nil).body, "Hello")
+	mustContain(t, "stop", e.anna.datastar("POST", "/assistant/stop", nil).body, `id="assistant-note"`)
+	if turns := e.settled(t); len(turns) != 2 || turns[1].Status != assistant.StatusCanceled {
+		t.Errorf("after stopping %+v", turns)
+	}
 }
 
 // The card offers its buttons only when the turn is over, and names the
@@ -255,16 +284,37 @@ func TestAssistantOff(t *testing.T) {
 	e := newAssistantEnv(t, storetest.SQLite(t))
 	mustContain(t, "on", e.anna.get("/recipes").body, `id="assistant-open"`)
 	e.model.play(calls("clear_cart", with(map[string]any{})), says("Hm."))
-	e.ask(t, "secret words")
+	turn := e.ask(t, "secret words")
+	chat := "/assistant/chats/" + turn.Conversation.String()
+	mustContain(t, "on", e.anna.get("/recipes").body, `href="/assistant"`)
 	e.allow(t, false)
-	mustLack(t, "off", e.anna.get("/recipes").body, `id="assistant`)
-	body := e.anna.get("/assistant").expect(t, "page", 200).body
-	mustContain(t, "admin", body, "/settings/ai")
-	mustLack(t, "off", body, "secret words", "/assistant/messages")
-	mustLack(t, "member", e.ben.get("/assistant").body, `class="btn btn--primary" href="/settings/ai"`)
+	mustLack(t, "off", e.anna.get("/recipes").body, `id="assistant`, `href="/assistant`)
+	// The chats are named, to delete them, and nothing of them opens.
+	for _, path := range []string{"/assistant", "/assistant/new", "/assistant/current", chat} {
+		body := e.anna.get(path).expect(t, path, 200).body
+		mustContain(t, path, body, "/settings/ai", "secret words", chat+"/delete")
+		mustLack(t, path, body, "Hm.", "/assistant/messages", `id="assistant`, `href="`+chat+`"`)
+	}
+	mustLack(t, "member", e.ben.get("/assistant").body, `class="btn btn--primary" href="/settings/ai"`, "secret words", "/delete")
+	mustContain(t, "account", e.anna.get("/settings/account").body, `href="/assistant"`)
+	mustLack(t, "account without chats", e.ben.get("/settings/account").body, `href="/assistant"`)
 	e.anna.get("/assistant/refs?q=").expect(t, "refs", 404)
 	e.anna.get("/live?page=assistant").expect(t, "live", 404)
 	e.anna.post("/assistant/messages", url.Values{"text": {"x"}}).expect(t, "send", 403)
+	mustContain(t, "send", e.anna.datastar("POST", "/assistant/messages", url.Values{"text": {"x"}}).body, `id="assistant-note"`)
+	e.ben.post(chat+"/delete", nil).expect(t, "someone else's", 404)
+	// Off hides the chats; on, they are back.
+	e.allow(t, true)
+	mustContain(t, "on again", e.anna.get(chat).body, "Hm.")
+
+	e.allow(t, false)
+	mustContain(t, "ask", e.anna.get(chat+"/delete").expect(t, "ask", 200).body, "secret words", `action="`+chat+`/delete"`)
+	mustContain(t, "ask", e.anna.datastar("GET", chat+"/delete", nil).body, `id="chat-delete"`)
+	e.anna.post(chat+"/delete", nil).expect(t, "delete", 303, "/assistant")
+	mustLack(t, "deleted", e.anna.get("/assistant").expect(t, "list", 200).body, "secret words")
+	mustLack(t, "deleted", e.anna.get("/settings/account").body, `href="/assistant"`)
+	e.allow(t, true)
+	e.anna.get(chat).expect(t, "deleted", 404)
 }
 
 // Nobody sees or decides another member's conversation.
@@ -276,12 +326,23 @@ func TestAssistantIsolation(t *testing.T) {
 	path := "/assistant/turns/" + turn.ID.String()
 	form := url.Values{"action": {turn.Actions[0].ID}}
 
+	chat := "/assistant/chats/" + turn.Conversation.String()
 	mustLack(t, "ben", e.ben.get("/assistant").body, "secret words")
+	for _, p := range []string{chat, chat + "/delete", chat + "?before=" + turn.ID.String()} {
+		mustLack(t, p, e.ben.get(p).expect(t, p, 404).body, "secret words")
+	}
+	e.ben.post(chat+"/delete", nil).expect(t, "delete", 404)
+	e.ben.get("/assistant/current").expect(t, "current", 302, "/assistant/new")
+	e.ben.post("/assistant/messages", url.Values{"id": {uuid.NewString()}, "chat": {turn.Conversation.String()}, "new": {"1"}, "text": {"x"}}).expect(t, "foreign chat", 404)
+	st := e.ben.openStreamURL("/live?page=assistant&view=page&chat=" + turn.Conversation.String())
+	if got := st.next("stream", liveDeadline, `id="assistant-log"`); strings.Contains(got, "secret words") {
+		t.Errorf("ben's stream: %s", got)
+	}
 	for _, do := range []string{"/confirm", "/dismiss"} {
 		e.ben.post(path+do, form).expect(t, do, 404)
 		mustLack(t, do, e.ben.datastar("POST", path+do, form).body, "secret words")
 	}
-	e.ben.post("/assistant/clear", nil)
+	e.ben.post("/assistant/stop", url.Values{"chat": {turn.Conversation.String()}})
 	if turns := e.settled(t); len(turns) != 1 || !turns[0].Pending() {
 		t.Errorf("turns after ben's try: %+v", turns)
 	}
@@ -291,6 +352,7 @@ func TestAssistantIsolation(t *testing.T) {
 	addHousehold(t, e.db, "Other", "cleo")
 	cleo := newBrowser(t, e.srv)
 	cleo.post("/signin", url.Values{"username": {"cleo"}, "password": {adminPassword}}).expect(t, "sign in", 303)
+	mustLack(t, "other household", cleo.get(chat).body, "secret words")
 	mustLack(t, "other household", cleo.get("/assistant/refs?q=dal").body, "Dal")
 }
 
@@ -425,7 +487,9 @@ func TestAssistantTypedNames(t *testing.T) {
 			if !slices.Equal(got, tt.want) {
 				t.Errorf("%s (datastar %v): refs %v, want %v", tt.name, js, got, tt.want)
 			}
-			e.anna.post("/assistant/clear", nil)
+			if err := e.s.assistant.Delete(e.ctx, e.sc, e.user, turns[0].Conversation); err != nil {
+				t.Fatal(err)
+			}
 			e.s.assistantLimit.Refund(e.user.String())
 		}
 	}

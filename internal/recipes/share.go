@@ -132,8 +132,28 @@ func (s *Service) RevokeShare(ctx context.Context, sc store.Scoped, id uuid.UUID
 	return nil
 }
 
+// PublicLink is a linked recipe that has a public link of its own.
+type PublicLink struct {
+	Name  string
+	Token string
+}
+
+// PublicLinks returns the live, published recipes linked to id that have a
+// public link themselves, by name: the only ones a public page may name as
+// recipes and lead to.
+func (s *Service) PublicLinks(ctx context.Context, sc store.Scoped, id uuid.UUID) ([]PublicLink, error) {
+	var out []PublicLink
+	err := sc.Read().Select(ctx, &out, `SELECT r.name, sh.token
+		FROM recipe_links l
+		JOIN recipes r ON r.household_id = l.household_id AND r.id = l.linked_id
+		JOIN recipe_shares sh ON sh.household_id = r.household_id AND sh.recipe_id = r.id
+		WHERE l.household_id = ? AND l.recipe_id = ? AND r.deleted_at IS NULL AND r.draft = ?
+		ORDER BY r.name_key, r.id`, sc.HouseholdID(), id, false)
+	return out, err
+}
+
 // Public returns what a public link shows of a recipe: name, description,
-// photo, times, servings, source, ingredients and steps. Everything else
+// photo and its credit, times, servings, source, ingredients and steps. Everything else
 // (people, notes, tags, favourites, links, history) is left zero. It
 // returns ErrNotFound when the recipe does not exist, is in the bin or has
 // no public link.
@@ -145,12 +165,13 @@ func (s *Service) Public(ctx context.Context, sc store.Scoped, id uuid.UUID) (Re
 		Name        string
 		Description string
 		Photo       *string
+		PhotoCredit *string
 		PrepMin     *int
 		CookMin     *int
 		Servings    int
 		SourceURL   *string
 	}
-	err := q.Get(ctx, &r, `SELECT r.id, r.name, r.description, r.photo, r.prep_min, r.cook_min, r.servings, r.source_url
+	err := q.Get(ctx, &r, `SELECT r.id, r.name, r.description, r.photo, r.photo_credit, r.prep_min, r.cook_min, r.servings, r.source_url
 		FROM recipes r
 		JOIN recipe_shares sh ON sh.household_id = r.household_id AND sh.recipe_id = r.id
 		WHERE r.household_id = ? AND r.id = ? AND r.deleted_at IS NULL AND r.draft = ?`, hh, id, false)
@@ -158,7 +179,7 @@ func (s *Service) Public(ctx context.Context, sc store.Scoped, id uuid.UUID) (Re
 		return Recipe{}, notFound(err)
 	}
 	out := Recipe{
-		ID: r.ID, Name: r.Name, Description: r.Description, Photo: deref(r.Photo),
+		ID: r.ID, Name: r.Name, Description: r.Description, Photo: deref(r.Photo), PhotoCredit: decodeCredit(r.PhotoCredit),
 		PrepMin: r.PrepMin, CookMin: r.CookMin, Servings: r.Servings, SourceURL: deref(r.SourceURL),
 		Shared: true,
 	}

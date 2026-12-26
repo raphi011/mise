@@ -754,7 +754,7 @@ func TestStepMentionIcon(t *testing.T) {
 		id := createRecipe(t, anna, form)
 
 		page := anna.open("/recipes/"+id).expect(t, "recipe", http.StatusOK)
-		if !strings.Contains(page.body, `class="mention"><i class="mention__icon"`) {
+		if !strings.Contains(page.body, `class="mention"><span class="mention__lead"><i class="mention__icon"`) {
 			t.Errorf("no icon in the soy sauce mention:\n%.3000s", page.body)
 		}
 	})

@@ -175,7 +175,7 @@ func (s *Server) sharedRecipePage(w http.ResponseWriter, r *http.Request) {
 		Prep: minutes(ctx, rec.PrepMin), Cook: minutes(ctx, rec.CookMin), Servings: rec.Servings,
 	}
 	if rec.Photo != "" {
-		v.PhotoURL = sharePrefix + token + "/photo/full"
+		v.PhotoURL, v.Credit = sharePrefix+token+"/photo/full", creditView(rec.PhotoCredit)
 	}
 	v.SourceURL, v.SourceHost = sourceLink(rec.SourceURL)
 	sys := viewerSystem(r)
@@ -183,7 +183,18 @@ func (s *Server) sharedRecipePage(w http.ResponseWriter, r *http.Request) {
 	for i, ing := range rec.Ingredients {
 		v.Ingredients = append(v.Ingredients, ui.IngredientView{Name: ing.ItemName, Amount: amounts[i], Note: ing.Note, Optional: ing.Optional, Group: ing.Group})
 	}
-	v.Steps = stepParts(rec, amounts, sys, firstInMethod)
+	// Only linked recipes with a public link of their own are links. Others
+	// read as if they were not linked, which would tell that they exist.
+	public, err := s.recipes.PublicLinks(ctx, sc, sh.RecipeID)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	links := make([]stepLink, len(public))
+	for i, l := range public {
+		links[i] = stepLink{name: l.Name, href: sharePrefix + l.Token}
+	}
+	v.Steps = stepParts(rec, amounts, links, sys, firstInMethod)
 	est, err := s.nutritionOf(ctx, sc, rec)
 	if err != nil {
 		s.serverError(w, r, err)
@@ -230,9 +241,38 @@ func recipeJSONLD(rec recipes.Recipe, sourceURL, imageURL string, lang language.
 		data["url"] = sourceURL
 	}
 	if imageURL != "" {
-		data["image"] = imageURL
+		data["image"] = imageJSONLD(imageURL, rec.PhotoCredit)
 	}
 	return data
+}
+
+// imageJSONLD is a photo's address, with its credit when it has one, so that
+// importers can keep it (see ai.imageCredit).
+func imageJSONLD(address string, c *recipes.PhotoCredit) any {
+	if c == nil {
+		return address
+	}
+	thing := func(kind, name, address string) map[string]any {
+		m := map[string]any{"@type": kind, "name": name}
+		if address != "" {
+			m["url"] = address
+		}
+		return m
+	}
+	img := map[string]any{"@type": "ImageObject", "url": address, "provider": thing("Organization", c.Source, "")}
+	if c.Title != "" {
+		img["name"] = c.Title
+	}
+	if c.PageURL != "" {
+		img["acquireLicensePage"] = c.PageURL
+	}
+	if c.Author != "" {
+		img["creator"] = thing("Person", c.Author, c.AuthorURL)
+	}
+	if c.License != "" {
+		img["license"] = thing("CreativeWork", c.License, c.LicenseURL)
+	}
+	return img
 }
 
 // ingredientLine is an ingredient as one line: "400 g Tofu, pressed". Free

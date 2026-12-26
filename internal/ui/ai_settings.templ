@@ -16,6 +16,10 @@ type AISettingsView struct {
 	// can't decrypt it.
 	HasKey        bool
 	KeyUnreadable bool
+	// HasPixabayKey and PixabayKeyUnreadable are the same for the photo
+	// search's key.
+	HasPixabayKey        bool
+	PixabayKeyUnreadable bool
 	Notice        string
 	// Status labels the connection (off, not tested, connected, failed);
 	// StatusClass styles it. TestError is a failed test's message.
@@ -64,7 +68,7 @@ templ AISettings(p Page, v AISettingsView) {
 						<p class="alert" role="alert">{ i18n.T(ctx, "ai.settings.keyUnreadable") }</p>
 					}
 					@textField(Field{ID: "ai-key", Name: "api_key", Label: i18n.T(ctx, "ai.settings.key"), Type: "password",
-						Autocomplete: "off", Hint: keyHint(ctx, v), LabelNote: keyNote(ctx, v), Attrs: keyAttrs(v)}, v.Form)
+						Autocomplete: "off", Hint: keyHint(ctx, v), LabelNote: keyNote(ctx, v.keyShown()), Attrs: keyAttrs(v.keyShown())}, v.Form)
 					if v.TestError != "" {
 						<div class="alert" role="alert">
 							<p class="alert__title">{ i18n.T(ctx, "ai.settings.testFailed") }</p>
@@ -73,6 +77,27 @@ templ AISettings(p Page, v AISettingsView) {
 					}
 					<button class="btn btn--secondary" type="submit" formaction="/settings/ai/test">{ i18n.T(ctx, "ai.settings.test") }</button>
 					<span class="muted field__hint">{ i18n.T(ctx, "ai.settings.testNote") }</span>
+				</div>
+			</section>
+			<section class="stack ai-photos" aria-labelledby="ai-photos-title">
+				<h2 class="section-title" id="ai-photos-title">{ i18n.T(ctx, "ai.settings.photos") }</h2>
+				<div class="card stack">
+					<p class="muted ai-photos__intro">
+						{ i18n.T(ctx, "ai.settings.photosNote") }
+						{ " " }
+						<a href="https://pixabay.com/api/docs/" rel="noopener noreferrer" target="_blank">{ i18n.T(ctx, "ai.settings.pixabayGet") }</a>
+					</p>
+					if v.PixabayKeyUnreadable {
+						<p class="alert" role="alert">{ i18n.T(ctx, "ai.settings.keyUnreadable") }</p>
+					}
+					@textField(Field{ID: "ai-pixabay-key", Name: "pixabay_key", Label: i18n.T(ctx, "ai.settings.pixabayKey"), Type: "password",
+						Autocomplete: "off", Hint: pixabayHint(ctx, v), LabelNote: keyNote(ctx, v.pixabayKeyShown()), Attrs: keyAttrs(v.pixabayKeyShown())}, v.Form)
+					if v.HasPixabayKey {
+						<label class="toggle-row toggle-row--inline">
+							<input type="checkbox" name="remove_pixabay_key" value="on"/>
+							<span>{ i18n.T(ctx, "ai.settings.pixabayRemove") }</span>
+						</label>
+					}
 				</div>
 			</section>
 			<section class="stack" aria-labelledby="ai-tools-title">
@@ -108,15 +133,26 @@ templ toolSwitch(f Form, name string, title, note i18n.Key) {
 	</label>
 }
 
+// keyShown and pixabayKeyShown report whether a usable key is stored.
+func (v AISettingsView) keyShown() bool        { return v.HasKey && !v.KeyUnreadable }
+func (v AISettingsView) pixabayKeyShown() bool { return v.HasPixabayKey && !v.PixabayKeyUnreadable }
+
+func pixabayHint(ctx context.Context, v AISettingsView) string {
+	if v.pixabayKeyShown() {
+		return i18n.T(ctx, "ai.settings.pixabayStored")
+	}
+	return i18n.T(ctx, "ai.settings.pixabayHint")
+}
+
 func keyHint(ctx context.Context, v AISettingsView) string {
-	if v.HasKey && !v.KeyUnreadable {
+	if v.keyShown() {
 		return i18n.T(ctx, "ai.settings.keyStored")
 	}
 	return i18n.T(ctx, "ai.settings.keyHint")
 }
 
-func keyNote(ctx context.Context, v AISettingsView) string {
-	if v.HasKey && !v.KeyUnreadable {
+func keyNote(ctx context.Context, stored bool) string {
+	if stored {
 		return i18n.T(ctx, "ai.settings.keyReplace")
 	}
 	return ""
@@ -124,8 +160,8 @@ func keyNote(ctx context.Context, v AISettingsView) string {
 
 // keyAttrs masks the field while a key is stored; the key itself is never
 // sent back to the browser.
-func keyAttrs(v AISettingsView) templ.Attributes {
-	if v.HasKey && !v.KeyUnreadable {
+func keyAttrs(stored bool) templ.Attributes {
+	if stored {
 		return templ.Attributes{"placeholder": "••••••••••••••••"}
 	}
 	return nil

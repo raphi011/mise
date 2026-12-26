@@ -48,7 +48,8 @@ func (s *Server) renderAISettings(w http.ResponseWriter, r *http.Request, status
 		set("allow_search_items", st.Permissions.SearchItems)
 		set("allow_create_item", st.Permissions.CreateItem)
 	}
-	v := ui.AISettingsView{Form: form, HasKey: st.HasKey, KeyUnreadable: st.KeyUnreadable, TestError: testErr}
+	v := ui.AISettingsView{Form: form, HasKey: st.HasKey, KeyUnreadable: st.KeyUnreadable,
+		HasPixabayKey: st.HasPixabayKey, PixabayKeyUnreadable: st.PixabayKeyUnreadable, TestError: testErr}
 	v.Status, v.StatusClass = connectionStatus(st)
 	if status == http.StatusOK && testErr == "" {
 		switch r.URL.Query().Get("done") {
@@ -130,6 +131,9 @@ func (s *Server) storeAISettings(w http.ResponseWriter, r *http.Request) bool {
 		Endpoint: f.Value("endpoint"),
 		Model:    f.Value("model"),
 		APIKey:   r.PostFormValue("api_key"),
+
+		PixabayKey:       r.PostFormValue("pixabay_key"),
+		RemovePixabayKey: r.PostFormValue("remove_pixabay_key") != "",
 		Permissions: ai.Permissions{
 			FetchPage:   on("allow_fetch_page"),
 			SearchItems: on("allow_search_items"),

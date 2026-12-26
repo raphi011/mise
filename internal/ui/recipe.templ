@@ -13,6 +13,7 @@ import (
 templ RecipePage(p Page, v RecipeView) {
 	@Layout(p) {
 		<div class="recipe" data-signals={ "{servings: " + FormatServings(v.Servings) + ", base: " + itoa(v.Base) + ", own: " + strconv.FormatBool(v.Servings != float64(v.Base)) + ", nutOpen: false}" } data-effect={ recipeLive(v.ID) }>
+			@cookBack(v.ID)
 			@RecipeRegion(v)
 			<div class="recipe-cta only-phone">
 				@AddToPlanButton(v.ID, "")
@@ -116,6 +117,7 @@ templ RecipeRegion(v RecipeView) {
 							<a href={ templ.SafeURL(v.SourceURL) } rel="noopener noreferrer" target="_blank">{ i18n.T(ctx, "recipes.source", v.SourceHost) }</a>
 						</p>
 					}
+					@photoCredit(v.Credit)
 					if v.Shared {
 						<p class="recipe-public">
 							@iconGlobe()
@@ -255,26 +257,75 @@ templ pairThumb(l LinkView) {
 	}
 }
 
-// stepList is the numbered method with ingredient mentions.
+// cookBack leads back to the step of another recipe's cook mode that linked
+// here, and keeps that recipe's timers going meanwhile. app.js fills it in
+// and shows it: cook mode notes in the session where it was left. Without
+// JavaScript the browser's Back leads there.
+templ cookBack(id string) {
+	<a
+		class="cook-back"
+		href="/recipes"
+		data-cook-back={ id }
+		data-label={ i18n.T(ctx, "cook.back", "{name}") }
+		data-done={ i18n.T(ctx, "cook.timer.over") }
+		data-alert={ i18n.T(ctx, "cook.timer.alertFor", "{name}", "{n}") }
+		hidden
+	>
+		@iconChevron(true)
+		<span data-cook-back-name></span>
+		<span class="cook-back__time" data-cook-back-time hidden></span>
+	</a>
+	<div class="visually-hidden" role="alert" data-cook-back-announce></div>
+}
+
+// stepText is a step's text with its mentions. The pieces are components,
+// since templ puts white space after elements and expressions, which would
+// set a full stop apart from the mention before it.
+templ stepText(parts []StepPart, cook bool) {
+	for _, part := range parts {
+		if part.Href != "" {
+			@recipeLink(part, cook)
+		} else if part.Mention {
+			@mention(part, cook)
+		} else {
+			@templ.Raw(templ.EscapeString(part.Text))
+		}
+	}
+}
+
+// recipeLink is a linked recipe's name in a step. Unlike an ingredient
+// mention it is outlined and underlined, behind a recipe icon.
+templ recipeLink(part StepPart, cook bool) {
+	<a
+		class={ "recipe-link", templ.KV("recipe-link--cook", cook) }
+		href={ templ.SafeURL(part.Href) }
+		if part.LinkID != "" {
+			data-recipe-link={ part.LinkID }
+		}
+	>{{ head, tail := part.lead() }}<span class="mention__lead"><svg class="recipe-link__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"></path><path d="M5 17a3 3 0 0 1 3-3h11"></path></svg><span class="visually-hidden">{ i18n.T(ctx, "recipes.stepLink") + " " }</span><span class="recipe-link__name">{ head }</span></span><span class="recipe-link__name">{ tail }</span>@mentionAmount(part, cook)</a>
+}
+
+// mention is an ingredient in a step with its amount.
+templ mention(part StepPart, cook bool) {
+	<span class={ templ.KV("mention", !cook), templ.KV("cook__mention", cook) }>{{ head, tail := part.lead() }}<span class="mention__lead">@mentionIcon(part.Icon)<span>{ head }</span></span>@templ.Raw(templ.EscapeString(tail))@mentionAmount(part, cook)</span>
+}
+
+templ mentionAmount(part StepPart, cook bool) {
+	if part.Amount != "" {
+		@templ.Raw(" ")
+		<span class={ templ.KV("mention__amount", !cook), templ.KV("cook__amount", cook) }>{ part.Amount }</span>
+	}
+}
+
+// stepList is the numbered method with mentions of ingredients and links to
+// the recipes it names.
 templ stepList(steps []Step) {
 	<ol class="steps">
 		for i, st := range steps {
 			<li class="step">
 				<span class="step__n" aria-hidden="true">{ itoa(i + 1) }</span>
 				<p class="step__text">
-					for _, part := range st.Parts {
-						if part.Mention {
-							<span class="mention">
-								@mentionIcon(part.Icon)
-								{ part.Text }
-								if part.Amount != "" {
-									<span class="mention__amount">{ part.Amount }</span>
-								}
-							</span>
-						} else {
-							{ part.Text }
-						}
-					}
+					@stepText(st.Parts, false)
 					if st.TimerSeconds > 0 {
 						<span class="step__timer">
 							@iconTimer(14)

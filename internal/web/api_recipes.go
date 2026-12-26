@@ -65,18 +65,20 @@ type stepJSON struct {
 }
 
 type recipeJSON struct {
-	ID          string           `json:"id"`
-	Name        string           `json:"name"`
-	Description string           `json:"description"`
-	PrepMin     *int             `json:"prep_min"`
-	CookMin     *int             `json:"cook_min"`
-	Servings    int              `json:"servings"`
-	SourceURL   string           `json:"source_url"`
-	Notes       string           `json:"notes"`
-	PhotoURL    *string          `json:"photo_url"`
-	Tags        []string         `json:"tags"`
-	Ingredients []ingredientJSON `json:"ingredients"`
-	Steps       []stepJSON       `json:"steps"`
+	ID          string  `json:"id"`
+	Name        string  `json:"name"`
+	Description string  `json:"description"`
+	PrepMin     *int    `json:"prep_min"`
+	CookMin     *int    `json:"cook_min"`
+	Servings    int     `json:"servings"`
+	SourceURL   string  `json:"source_url"`
+	Notes       string  `json:"notes"`
+	PhotoURL    *string `json:"photo_url"`
+	// PhotoCredit is where the photo is from, for photos that need it.
+	PhotoCredit *recipes.PhotoCredit `json:"photo_credit,omitempty"`
+	Tags        []string             `json:"tags"`
+	Ingredients []ingredientJSON     `json:"ingredients"`
+	Steps       []stepJSON           `json:"steps"`
 	// Links are recipes that go well with this one.
 	Links     []linkJSON `json:"links"`
 	Favourite bool       `json:"favourite"`
@@ -93,7 +95,7 @@ type linkJSON struct {
 func recipeToJSON(r recipes.Recipe, lang language.Tag) recipeJSON {
 	v := recipeJSON{
 		ID: r.ID.String(), Name: r.Name, Description: r.Description, PrepMin: r.PrepMin, CookMin: r.CookMin,
-		Servings: r.Servings, SourceURL: r.SourceURL, Notes: r.Notes, PhotoURL: photoURL(r.ID, r.Photo), Favourite: r.Favourite,
+		Servings: r.Servings, SourceURL: r.SourceURL, Notes: r.Notes, PhotoURL: photoURL(r.ID, r.Photo), PhotoCredit: r.PhotoCredit, Favourite: r.Favourite,
 		CreatedBy: r.CreatedBy.Name, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 		Tags: []string{}, Ingredients: []ingredientJSON{}, Steps: []stepJSON{}, Links: []linkJSON{},
 	}

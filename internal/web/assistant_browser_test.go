@@ -1,13 +1,18 @@
 package web
 
 import (
+	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/raphi011/mise/internal/ai"
+	"github.com/raphi011/mise/internal/photos/photostest"
+	"github.com/raphi011/mise/internal/store"
 )
 
 const (
@@ -244,7 +249,7 @@ func TestBrowserAssistantLost(t *testing.T) {
 	tb.want("a note while trying", `document.getElementById("assistant-note").textContent.includes("Trying again")`)
 	tb.want("unlocked", `!document.getElementById("assistant-text").readOnly`)
 	tb.want("told", `document.getElementById("assistant-note").textContent.trim() !== "" && `+jsText+` === "second"`)
-	const pending = `JSON.parse(sessionStorage.getItem("mise.assistant")).pending.id`
+	const pending = `(() => { const s = JSON.parse(sessionStorage.getItem("mise.assistant")); return s.chats[s.chat].pending.id; })()`
 	id := tb.str(pending)
 
 	// The same text is the same message, also after a reload.
@@ -279,8 +284,8 @@ func TestBrowserAssistantLost(t *testing.T) {
 	tb.want("the draft after signing in", jsText+` === "third"`)
 
 	// Back to a page the browser kept: what was written since stays.
-	tb.do(`const f = document.getElementById("assistant-text"); sessionStorage.setItem("mise.assistant", JSON.stringify({ ...JSON.parse(sessionStorage.getItem("mise.assistant")), draft: "newer" })); window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }))`)
-	tb.want("the newer draft", jsText+` === "newer" && JSON.parse(sessionStorage.getItem("mise.assistant")).draft === "newer"`)
+	tb.do(`const s = JSON.parse(sessionStorage.getItem("mise.assistant")); s.chats[s.chat].draft = "newer"; sessionStorage.setItem("mise.assistant", JSON.stringify(s)); window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }))`)
+	tb.want("the newer draft", jsText+` === "newer" && sessionStorage.getItem("mise.assistant").includes("newer")`)
 
 	// Someone else in the same tab finds neither the draft nor the chat.
 	tb.want("anna's chat", `document.getElementById("assistant-log").innerText.includes("Got it.")`)
@@ -293,4 +298,247 @@ func TestBrowserAssistantLost(t *testing.T) {
 	tb.open("/recipes")
 	tb.do(`document.getElementById("assistant-open").click()`)
 	tb.want("anna's chat again, without the draft", `document.getElementById("assistant-log").innerText.includes("Got it.") && `+jsText+` === ""`)
+}
+
+const (
+	jsLog     = `document.getElementById("assistant-log").innerText`
+	jsReady   = `!document.getElementById("assistant-log").hasAttribute("data-loading")`
+	jsNavChat = `document.querySelector(".nav a[href='/assistant']")`
+)
+
+// The Chat page: start, go on with, switch between and delete chats, with
+// each chat's draft its own and the panel following along.
+func TestBrowserChats(t *testing.T) {
+	c := startChrome(t)
+	_, model, anna, tb := assistantSite(t, c)
+	createRecipe(t, anna, soup("Leek soup"))
+	model.play(says("Rye."))
+
+	// A chat started on the page gets its address without a reload.
+	tb.open("/assistant")
+	tb.want("no button here", `document.getElementById("assistant-open") === null`)
+	tb.do(`document.getElementById("assistant-text").focus()`)
+	tb.say("Bread?")
+	tb.key("Enter", "\r")
+	tb.want("the answer", jsLog+`.includes("Rye.") && `+jsText+` === ""`)
+	tb.want("its address", `location.pathname.startsWith("/assistant/chats/")`)
+	tb.want("its title", `document.getElementById("page-title").textContent === "Bread?" && document.title === "Bread? · mise"`)
+	tb.want("it in the list", `document.querySelector(".chats__link[aria-current]").innerText.includes("Bread?")`)
+	tb.want("no introduction any more", `document.querySelector(".assistant__empty").offsetParent === null`)
+	bread := tb.str(`location.pathname`)
+	tb.open(bread)
+	tb.want("the same after a reload", jsLog+`.includes("Rye.")`)
+	tb.do(`document.getElementById("assistant-text").focus()`)
+	tb.say("half a thought")
+
+	// The panel goes on with the chat that was open; New chat leaves it.
+	tb.open("/recipes/leek-soup")
+	tb.do(`document.getElementById("assistant-open").click()`)
+	tb.want("the same chat in the panel", jsReady+` && `+jsLog+`.includes("Rye.") && `+jsText+` === "half a thought"`)
+	tb.want("the New chat button", `document.querySelector("[data-assistant-new]").offsetParent !== null`)
+	tb.do(`document.querySelector("[data-assistant-new]").click()`)
+	tb.want("an empty chat", jsLog+`.trim() === "" && `+jsText+` === ""`)
+	model.play(says("Potatoes."))
+	tb.say("Soup?")
+	tb.key("Enter", "\r")
+	tb.want("the answer in the panel", jsLog+`.includes("Potatoes.") && !`+jsLog+`.includes("Rye.")`)
+	tb.open("/recipes")
+	tb.want("still that chat", jsLog+`.includes("Potatoes.")`)
+	tb.do(`document.getElementById("assistant-text").focus()`)
+	tb.say("salt")
+
+	// Both on the page, each with its draft.
+	tb.want("a link to the chat's page", `document.querySelector("[data-assistant-full]").getAttribute("href").startsWith("/assistant/chats/")`)
+	soupChat := tb.str(`document.querySelector("[data-assistant-full]").getAttribute("href")`)
+	tb.open(soupChat)
+	tb.want("the soup chat", jsLog+`.includes("Potatoes.") && `+jsText+` === "salt"`)
+	tb.want("two chats", `document.querySelectorAll(".chats__link").length === 2`)
+	tb.open(bread)
+	tb.want("the bread chat", jsLog+`.includes("Rye.") && `+jsText+` === "half a thought"`)
+
+	// An answer here is announced there.
+	hold, release := blocks()
+	defer release()
+	model.play(hold)
+	tb.do(`document.getElementById("assistant-text").focus()`)
+	tb.key("Enter", "\r")
+	tb.want("answering", `document.querySelector("#assistant-log[data-running]") !== null`)
+	tb.open(soupChat)
+	tb.want("where it is", `document.querySelector("#assistant-elsewhere a")?.getAttribute("href") === "`+bread+`"`)
+	tb.do(`document.getElementById("assistant-text").focus()`)
+	tb.key("Enter", "\r")
+	tb.want("refused, the draft kept", `document.getElementById("assistant-note").textContent.includes("another chat") && `+jsText+` === "salt" && !document.getElementById("assistant-text").readOnly`)
+	release()
+	tb.want("free again", `document.querySelector("#assistant-elsewhere a") === null`)
+
+	// Deleting asks first.
+	tb.do(`document.querySelector("#chat-actions a").click()`)
+	tb.want("the question", `document.getElementById("chat-delete")?.open && document.getElementById("chat-delete").innerText.includes("Soup?")`)
+	tb.do(`document.querySelector("#chat-delete button[type=button]").click()`)
+	tb.want("kept", `document.getElementById("chat-delete") === null && `+jsLog+`.includes("Potatoes.")`)
+	tb.do(`document.querySelector("#chat-actions a").click()`)
+	tb.want("asked again", `document.getElementById("chat-delete")?.open`)
+	tb.do(`document.querySelector("#chat-delete form").requestSubmit()`)
+	tb.want("the list without it", `location.pathname === "/assistant" && document.querySelectorAll(".chats__link").length === 1`)
+	tb.want("no trace of its draft", `!sessionStorage.getItem("mise.assistant").includes("salt")`)
+
+	// A chat deleted elsewhere.
+	tb.open(bread)
+	tb.want("the bread chat", jsReady+` && `+jsLog+`.includes("Rye.")`)
+	anna.post(bread+"/delete", nil).expect(t, "delete", 303)
+	tb.want("told", `document.getElementById("assistant-log").hasAttribute("data-gone") && document.querySelector(".assistant__composer").offsetParent === null`)
+	tb.open("/recipes")
+	tb.want("an empty panel", jsReady+` && `+jsLog+`.trim() === ""`)
+
+	// On a phone the list and a chat are pages of their own.
+	model.play(says("Hi."))
+	tb.width(375, 812)
+	tb.open("/assistant")
+	tb.want("only the list", `document.getElementById("assistant").offsetParent === null && document.querySelector(".chats").offsetParent !== null`)
+	tb.want("the entry in the bar", jsNavChat+`.getAttribute("aria-current") === "page" && `+jsNavChat+`.scrollWidth <= `+jsNavChat+`.clientWidth`)
+	tb.do(`document.querySelector(".chats__new").click()`)
+	tb.want("a new chat", `location.pathname === "/assistant/new" && document.getElementById("assistant")?.offsetParent !== null && document.querySelector(".chats").offsetParent === null`)
+	tb.do(`document.getElementById("assistant-text").focus()`)
+	tb.say("Hello")
+	tb.key("Enter", "\r")
+	tb.want("the answer on the phone", jsLog+`.includes("Hi.")`)
+	tb.want("no sideways scrolling", `document.documentElement.scrollWidth <= 375`)
+	tb.do(`document.querySelector(".back-link").click()`)
+	tb.want("back at the list", `location.pathname === "/assistant" && document.querySelector(".chats__link").innerText.includes("Hello")`)
+}
+
+// Older messages come in above without moving what is on screen, and stay
+// when the conversation goes on.
+func TestBrowserChatOlder(t *testing.T) {
+	c := startChrome(t)
+	st, model, _, tb := assistantSite(t, c)
+	tb.open("/assistant")
+	model.play(says("ok"))
+	tb.do(`document.getElementById("assistant-text").focus()`)
+	tb.say("m-0.")
+	tb.key("Enter", "\r")
+	tb.want("the first message", `location.pathname.startsWith("/assistant/chats/") && `+jsLog+`.includes("ok")`)
+	chat := tb.str(`location.pathname`)
+	at := time.Now().Add(-time.Hour)
+	if err := st.db.System().Tx(t.Context(), func(ctx context.Context, q store.Querier) error {
+		_, err := q.Exec(ctx, `UPDATE assistant_turns SET created_at = ?`, store.T(at))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i < 30; i++ {
+		now := store.T(at.Add(time.Duration(i) * time.Second))
+		if err := st.db.System().Tx(t.Context(), func(ctx context.Context, q store.Querier) error {
+			_, err := q.Exec(ctx, `INSERT INTO assistant_turns (id, household_id, user_id, conversation_id, text, refs, status, reply, steps, actions, input_tokens, output_tokens, created_at, updated_at, finished_at)
+				SELECT ?, household_id, user_id, id, ?, '[]', 'done', 'ok', '[]', '[]', 0, 0, ?, ?, ? FROM assistant_conversations`,
+				store.NewID(), fmt.Sprintf("m-%d.", i), now, now, now)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const all = `document.getElementById("assistant").innerText`
+	tb.open(chat)
+	tb.want("the newest", jsLog+`.includes("m-29.") && !`+all+`.includes("m-9.")`)
+	tb.want("at the end", `scrollY > 100`)
+	tb.do(`document.querySelector("[data-assistant-older]").scrollIntoView(); window.was = document.querySelector("[data-turn]"); window.top_ = was.getBoundingClientRect().top; document.querySelector("[data-assistant-older]").click()`)
+	tb.want("the older ones", all+`.includes("m-0.") && document.querySelector("[data-assistant-older]") === null`)
+	tb.want("in the same place", `Math.abs(was.getBoundingClientRect().top - top_) < 60 && document.querySelector("[data-turn]") !== was`)
+
+	model.play(says("More."))
+	st.CloseClientConnections() // the stream starts over
+	tb.do(`document.getElementById("assistant-text").focus()`)
+	tb.say("go on")
+	tb.key("Enter", "\r")
+	tb.want("everything still there", `/m-0\.[^]*m-9\.[^]*m-10\.[^]*m-29\.[^]*go on[^]*More\./.test(`+all+`) && `+all+`.split("m-10.").length === 2`)
+}
+
+// Photos can be tapped in the panel and on the page, also after a reload.
+func TestBrowserAssistantPhotos(t *testing.T) {
+	c := startChrome(t)
+	st, model, anna, tb := assistantSite(t, c)
+	st.mise.photos = photostest.New(t).Service(nil)
+	leek := createRecipe(t, anna, soup("Leek soup"))
+	const grid = `document.querySelectorAll(".turn-photos__grid img")`
+	const shown = `[...` + grid + `].filter((i) => i.naturalWidth > 0).length`
+	pick := func(n int) {
+		tb.do(fmt.Sprintf(`document.querySelector('[name=photo][value="0/wikimedia-%d"]').click()`, n))
+	}
+
+	tb.open("/recipes/leek-soup")
+	tb.do(`document.getElementById("assistant-open").click()`)
+	model.play(calls("search_photos", with(obj{"recipe_id": leek, "query": "leek soup"})), says("Tap one."))
+	tb.say("A photo, please")
+	tb.key("Enter", "\r")
+	tb.want("the answer", jsLog+`.includes("Tap one.")`)
+	tb.want("photos", grid+`.length === 6`)
+	tb.do(`document.querySelector(".turn-photos__grid").scrollIntoView()`)
+	tb.want("loaded through mise", shown+` > 0 && [...`+grid+`].every((i) => new URL(i.src).origin === location.origin)`)
+	tb.want("nothing sideways", `document.querySelector("[data-assistant-scroll]").scrollWidth <= document.querySelector("[data-assistant-scroll]").clientWidth`)
+	pick(1)
+	tb.want("the choice", jsLog+`.includes("Photo set")`)
+	tb.want("the photo on the page behind", `document.querySelector(".photo-credit")?.innerText.includes("Cook & Co 1")`)
+
+	// The same on the Chat page, on a phone.
+	tb.width(375, 812)
+	tb.do(`location.href = document.querySelector("[data-assistant-full]").href`)
+	tb.want("the page", `location.pathname.startsWith("/assistant/chats/") && `+jsLog+`.includes("Photo set")`)
+	tb.do(`document.querySelector(".turn-photos__more > summary").click()`)
+	tb.want("the warning", `document.querySelector(".turn-photos__hint--replaces").offsetParent !== null`)
+	tb.want("no sideways scrolling", `document.documentElement.scrollWidth <= 375`)
+	pick(3)
+	tb.want("the other photo", `document.querySelector(".turn-photos__chosen").innerText.includes("Cook & Co 3")`)
+	tb.open("/recipes/leek-soup")
+	tb.want("its credit", `document.querySelector(".photo-credit").innerText.includes("Cook & Co 3")`)
+}
+
+// A chat deleted elsewhere leaves its draft in a new chat and says so. A
+// copied tab starts chats of its own.
+func TestBrowserChatGone(t *testing.T) {
+	c := startChrome(t)
+	_, model, anna, tb := assistantSite(t, c)
+	createRecipe(t, anna, soup("Leek soup"))
+	ask := func(tb *tab, text, answer string) {
+		t.Helper()
+		model.play(says(answer))
+		tb.do(`document.getElementById("assistant-text").focus()`)
+		tb.say(text)
+		tb.key("Enter", "\r")
+		tb.want(answer, jsLog+`.includes("`+answer+`")`)
+	}
+	const chat = `document.getElementById("assistant-form").elements.chat.value`
+	tb.open("/recipes/leek-soup")
+	tb.do(`document.getElementById("assistant-open").click()`)
+	ask(tb, "One", "First.")
+	tb.do(`document.querySelector("[data-assistant-new]").click()`)
+	ask(tb, "Two", "Second.")
+	second := tb.str(chat)
+	tb.do(`document.getElementById("assistant-text").focus()`)
+	tb.say("half a thought")
+	anna.post("/assistant/chats/"+second+"/delete", nil).expect(t, "delete", 303)
+	tb.want("the notice", `document.getElementById("assistant-note").innerText.includes("This chat was deleted.")`)
+	tb.want("the draft in an empty chat", jsText+` === "half a thought" && `+jsLog+`.trim() === "" && `+chat+` !== "`+second+`"`)
+	model.play(says("Third."))
+	tb.key("Enter", "\r")
+	tb.want("the answer there", jsLog+`.includes("Third.") && !`+jsLog+`.includes("First.")`)
+
+	// "New chat" in this tab, then a copy of the tab.
+	tb.do(`document.querySelector("[data-assistant-new]").click()`)
+	tb.want("empty", jsLog+`.trim() === ""`)
+	unsent := tb.str(chat)
+	stored := tb.str(`(dispatchEvent(new Event("pagehide")), sessionStorage.getItem("mise.assistant"))`)
+	if !strings.Contains(stored, unsent) {
+		t.Fatalf("the tab does not keep %s: %s", unsent, stored)
+	}
+	ask(tb, "Four", "Fourth.")
+	copied := tb.tab()
+	copied.width(1200, 800)
+	copied.open("/healthz")
+	copied.do(`sessionStorage.setItem("mise.assistant", ` + strconv.Quote(stored) + `)`)
+	copied.open("/recipes/leek-soup")
+	copied.want("the panel", jsReady)
+	copied.do(`document.querySelector("[data-assistant-new]").click()`)
+	copied.want("a chat of its own", chat+` !== "`+unsent+`" && `+jsLog+`.trim() === ""`)
+	ask(copied, "Five", "Fifth.")
+	tb.want("the first tab stays", `!`+jsLog+`.includes("Fifth.")`)
 }

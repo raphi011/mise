@@ -137,8 +137,8 @@ func TestHouseholdIsolation(t *testing.T) {
 			notFound("delete", s.Delete(ctx, sc, other.recipe.ID))
 			notFound("restore", s.Restore(ctx, sc, other.binned.ID))
 			notFound("favourite", s.SetFavourite(ctx, sc, me, other.recipe.ID, false))
-			notFound("set photo", s.SetPhoto(ctx, sc, other.recipe.ID, me, strings.Repeat("a", 64)))
-			notFound("remove photo", s.SetPhoto(ctx, sc, other.recipe.ID, me, ""))
+			notFound("set photo", s.SetPhoto(ctx, sc, other.recipe.ID, me, strings.Repeat("a", 64), nil, nil))
+			notFound("remove photo", s.SetPhoto(ctx, sc, other.recipe.ID, me, "", nil, nil))
 			_, err = s.CreateShare(ctx, sc, me, other.recipe.ID)
 			notFound("share other's recipe", err)
 			notFound("revoke other's share", s.RevokeShare(ctx, sc, other.recipe.ID))
@@ -177,6 +177,12 @@ func TestHouseholdIsolation(t *testing.T) {
 			linked := own.create(t, Input{Name: "Naan", Links: []uuid.UUID{other.recipe.ID, own.recipe.ID}})
 			if len(linked.Links) != 1 || linked.Links[0].ID != own.recipe.ID {
 				t.Errorf("links with other's recipe: %+v", linked.Links)
+			}
+			if got, err := s.PublicLinks(ctx, sc, linked.ID); err != nil || len(got) != 1 {
+				t.Errorf("own public links: %+v, %v", got, err)
+			}
+			if got, err := s.PublicLinks(ctx, other.sc, linked.ID); err != nil || len(got) != 0 {
+				t.Errorf("public links from the other household: %+v, %v", got, err)
 			}
 			if _, ok, _ := s.FindByName(ctx, sc, "Hijacked"); ok {
 				t.Errorf("found other's recipe by name")

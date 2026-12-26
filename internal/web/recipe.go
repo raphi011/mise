@@ -118,7 +118,7 @@ func (s *Server) recipeView(ctx context.Context, sc store.Scoped, id *auth.Ident
 	loc := location(id)
 	servings = scaledServings(servings, rec.Servings)
 	v := ui.RecipeView{
-		ID: rec.ID.String(), Slug: rec.Slug, Name: rec.Name, Description: rec.Description, Photo: rec.Photo,
+		ID: rec.ID.String(), Slug: rec.Slug, Name: rec.Name, Description: rec.Description, Photo: rec.Photo, Credit: creditView(rec.PhotoCredit),
 		Prep: minutes(ctx, rec.PrepMin), Cook: minutes(ctx, rec.CookMin),
 		Servings: servings, ServingsText: groceries.FormatQuantity(servings, i18n.Locale(ctx)), Base: rec.Servings,
 		By:     ui.Viewer{Name: rec.CreatedBy.Name, Color: rec.CreatedBy.Color},
@@ -170,7 +170,7 @@ func (s *Server) recipeView(ctx context.Context, sc store.Scoped, id *auth.Ident
 	v.ListStatus = i18n.T(ctx, "recipes.onList", on, total, st.List.Name)
 	v.CanAddAll = on < total
 
-	v.Steps = stepParts(rec, amounts, sys, firstInMethod)
+	v.Steps = stepParts(rec, amounts, stepLinks(rec.Links), sys, firstInMethod)
 	return v, nil
 }
 
@@ -199,21 +199,47 @@ const (
 	firstInStep
 )
 
-// stepParts splits each step into text and ingredient mentions carrying
-// their amounts. Temperatures in the text are shown in the scale of sys.
-func stepParts(rec recipes.Recipe, amounts []string, sys groceries.System, scope mentionScope) []ui.Step {
-	seen := map[int]bool{}
+// stepLink is a linked recipe as steps link to it.
+type stepLink struct {
+	name, href string
+	// id is empty on public pages.
+	id string
+}
+
+// stepLinks are the links to a recipe's linked recipes for members.
+func stepLinks(links []recipes.Link) []stepLink {
+	out := make([]stepLink, len(links))
+	for i, l := range links {
+		out[i] = stepLink{name: l.Name, href: ui.RecipeHref(l.Slug), id: l.ID.String()}
+	}
+	return out
+}
+
+// stepParts splits each step into text, ingredient mentions carrying their
+// amounts, and the names of linked recipes with their address. Temperatures
+// in the text are shown in the scale of sys.
+func stepParts(rec recipes.Recipe, amounts []string, links []stepLink, sys groceries.System, scope mentionScope) []ui.Step {
+	names := make([]string, len(links))
+	for i, l := range links {
+		names[i] = l.name
+	}
+	terms := recipes.LinkTerms(rec, names)
+	seen := recipes.NewSeen()
 	out := make([]ui.Step, 0, len(rec.Steps))
 	for _, step := range rec.Steps {
 		if scope == firstInStep {
-			clear(seen)
+			seen.Clear()
 		}
 		var parts []ui.StepPart
-		for _, p := range recipes.Highlight(step.Text, rec.Ingredients, seen) {
+		for _, p := range recipes.Highlight(step.Text, rec.Ingredients, terms, seen) {
 			part := ui.StepPart{Text: p.Text}
 			if p.Ingredient >= 0 {
 				part.Mention, part.Amount, part.Icon = true, amounts[p.Ingredient], rec.Ingredients[p.Ingredient].Icon
-			} else {
+			}
+			if p.Link >= 0 {
+				part.Href, part.LinkID = links[p.Link].href, links[p.Link].id
+			}
+			if p.Ingredient < 0 && p.Link < 0 {
 				part.Text = recipes.ConvertTemperatures(p.Text, sys)
 			}
 			parts = append(parts, part)

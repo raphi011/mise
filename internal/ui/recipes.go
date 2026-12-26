@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"hash/fnv"
 	"strconv"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/a-h/templ"
 
@@ -167,7 +169,9 @@ type RecipeView struct {
 	Name        string
 	Description string
 	Photo       string
-	Tags        []string
+	// Credit is what the photo's licence asks to show, or nil.
+	Credit *CreditView
+	Tags   []string
 	// Prep, Cook and Cooked are translated values, or "" when unknown.
 	Prep   string
 	Cook   string
@@ -306,21 +310,48 @@ func groupSource(id string, g ingredientGroup, groups int) templ.Attributes {
 	return attrs
 }
 
-// StepPart is plain text, or an ingredient mention with its amount.
-// Step is one step of a method: its text with ingredient mentions and its
-// timer.
+// Step is one step of a method: its text with mentions of ingredients and
+// linked recipes, and its timer.
 type Step struct {
 	Parts []StepPart
 	// TimerSeconds is the step's timer, or 0 for none.
 	TimerSeconds int
 }
 
+// StepPart is plain text, an ingredient mention with its amount, or a link
+// to a linked recipe the step mentions.
 type StepPart struct {
-	Text    string
+	Text string
+	// Mention is set for an ingredient.
 	Mention bool
-	Amount  string
+	// Amount is the ingredient's; a link has one when the recipe is also an
+	// ingredient.
+	Amount string
 	// Icon is the catalogue icon of the mentioned item, "" for none.
 	Icon string
+	// Href is the address of the linked recipe, "" when this is no link.
+	// LinkID is its ID, for cook mode's way back; "" on public pages.
+	Href   string
+	LinkID string
+}
+
+// maxLead is how long a first word may be to stay on one line with the icon
+// in front of it: the widest phone text fits about 25 letters.
+const maxLead = 20
+
+// lead splits a mention's text after its first word, which stays on the
+// icon's line. A word too long for that is all tail.
+func (p StepPart) lead() (head, tail string) {
+	i := strings.IndexAny(p.Text, " -\n\t")
+	if i < 0 {
+		i = len(p.Text)
+	} else if p.Text[i] == '-' {
+		i++
+	}
+	if utf8.RuneCountInString(p.Text[:i]) > maxLead {
+		i = 0
+	}
+	return p.Text[:i], p.Text[i:]
 }
 
 // RecipeMenuView is the ⋯ menu of a recipe.
@@ -350,7 +381,9 @@ func ShareHref(id string) string { return "/recipes/" + id + "/share" }
 // the preview of a recipe on another site before it is imported.
 type ReadOnlyRecipeView struct {
 	// PhotoURL is the photo through a route that serves only it, or "".
-	PhotoURL    string
+	PhotoURL string
+	// Credit is what the photo's licence asks to show, or nil.
+	Credit      *CreditView
 	Tint        string
 	Name        string
 	Description string
@@ -592,4 +625,12 @@ func (v RecipeEditView) PhotoSrc() string {
 		return ImportHref(v.Import) + "/photo"
 	}
 	return ""
+}
+
+// CreditView says where a photo is from. Every part but Source may be "".
+type CreditView struct {
+	Title               string
+	Source, SourceURL   string
+	Author, AuthorURL   string
+	License, LicenseURL string
 }

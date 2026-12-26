@@ -35,6 +35,10 @@ var ErrNotFound = errors.New("recipes: not found")
 // Input.IfUpdatedAt.
 var ErrChanged = errors.New("recipes: changed since it was read")
 
+// ErrPhotoChanged means the recipe has another photo than SetPhoto was told
+// to replace.
+var ErrPhotoChanged = errors.New("recipes: the photo has changed")
+
 // FieldErrors maps form field names to the message describing what is wrong
 // with them. Fields of repeated rows are named "ingredients.3" or "steps.0".
 type FieldErrors map[string]i18n.Key

@@ -331,14 +331,245 @@ function beep() {
   }
 }
 
+// Timers of a recipe's cook mode by step: {end} running, {left} paused,
+// {done}. They keep their end times in the session, so a reload or a detour
+// to another recipe keeps them.
+const COOK_TIMERS = "mise.cook.";
+const unsaved = {}; // by recipe, where the session keeps nothing
+
+function loadTimers(recipe) {
+  try {
+    return unsaved[recipe] || JSON.parse(sessionStorage.getItem(COOK_TIMERS + recipe) || "{}") || {};
+  } catch {
+    return {};
+  }
+}
+
+function saveTimers(recipe, timers) {
+  try {
+    sessionStorage.setItem(COOK_TIMERS + recipe, JSON.stringify(timers));
+  } catch {
+    // Timers still run; they just don't survive a reload.
+    unsaved[recipe] = timers;
+  }
+}
+
+// ringTimers marks the running timers that are over as done, sounds the
+// alarm for them and returns their steps.
+function ringTimers(recipe, timers) {
+  const over = Object.keys(timers).filter((i) => timers[i].end && timers[i].end <= Date.now());
+  if (over.length === 0) return over;
+  const first = firstToRing(over.map((i) => [recipe, i, timers[i].end].join(":")));
+  for (const i of over) timers[i] = { done: true };
+  saveTimers(recipe, timers);
+  // Vibration needs a tap on the page first (not so after a reload).
+  if (navigator.vibrate && navigator.userActivation?.hasBeenActive !== false) navigator.vibrate([300, 150, 300, 150, 300]);
+  if (first) beep();
+  return over;
+}
+
+// firstToRing reports whether no other tab sounds the alarm for these timers:
+// a duplicated tab has the same ones. A tab that may not play sound leaves
+// it to the others.
+const COOK_RANG = "mise.cookRang";
+function firstToRing(timers) {
+  if (audio?.state !== "running") return true;
+  try {
+    const rang = JSON.parse(localStorage.getItem(COOK_RANG) || "[]");
+    const fresh = timers.filter((t) => !rang.includes(t));
+    if (fresh.length > 0) localStorage.setItem(COOK_RANG, JSON.stringify([...rang, ...fresh].slice(-20)));
+    return fresh.length > 0;
+  } catch {
+    return true;
+  }
+}
+
+// COOKS keeps whose cook mode was opened, by recipe, and its name, so that
+// other pages can ring for its timers.
+const COOKS = "mise.cooks";
+
+function cooks() {
+  try {
+    const all = JSON.parse(sessionStorage.getItem(COOKS) || "{}") || {};
+    const viewer = document.documentElement.dataset.viewer || "";
+    return Object.fromEntries(Object.entries(all).filter(([, c]) => c.viewer === viewer));
+  } catch {
+    return {};
+  }
+}
+
+function saveCooks(all) {
+  try {
+    sessionStorage.setItem(COOKS, JSON.stringify(all));
+  } catch {
+    // Timers only ring in cook mode then.
+  }
+}
+
+// forgetTimers drops a recipe's timers.
+function forgetTimers(recipe) {
+  const { [recipe]: _, ...others } = cooks();
+  saveCooks(others);
+  delete unsaved[recipe];
+  try {
+    sessionStorage.removeItem(COOK_TIMERS + recipe);
+  } catch {
+    // Nothing was kept.
+  }
+}
+
+// A step in cook mode can link to another recipe. COOK_BACK keeps, by the
+// recipe that was opened, where cook mode was left, for a link back to it:
+// for a few hours, and only for the member who was cooking. A recipe opened
+// from there on leads back to the same place, or to the cook mode it was
+// opened from, which in turn leads back to the first.
+const COOK_BACK = "mise.cookBack";
+const COOK_BACK_FOR = 6 * 60 * 60 * 1000;
+
+function cookBacks() {
+  let backs;
+  try {
+    backs = JSON.parse(sessionStorage.getItem(COOK_BACK) || "{}") || {};
+  } catch {
+    return {};
+  }
+  const viewer = document.documentElement.dataset.viewer || "";
+  return Object.fromEntries(Object.entries(backs).filter(([, b]) => b.viewer === viewer && Date.now() - b.at < COOK_BACK_FOR));
+}
+
+function saveCookBacks(backs) {
+  try {
+    if (Object.keys(backs).length > 0) sessionStorage.setItem(COOK_BACK, JSON.stringify(backs));
+    else sessionStorage.removeItem(COOK_BACK);
+  } catch {
+    // The browser's Back still leads there.
+  }
+}
+
+// endCooking drops the links back to a recipe's cook mode.
+function endCooking(recipe) {
+  saveCookBacks(Object.fromEntries(Object.entries(cookBacks()).filter(([, b]) => b.cook !== recipe)));
+}
+
+// clearCooking forgets all cooking, for the next one to sign in on this tab.
+function clearCooking() {
+  try {
+    for (const key of Object.keys(sessionStorage)) if ([COOK_BACK, COOKS].includes(key) || key.startsWith(COOK_TIMERS)) sessionStorage.removeItem(key);
+    localStorage.removeItem(COOK_RANG);
+  } catch {
+    // Nothing was kept.
+  }
+}
+
+document.addEventListener("submit", (e) => {
+  if (new URL(e.target.action, location.href).pathname === "/signout") clearCooking();
+});
+
+// inThisTab reports whether a click on a link leaves the page, rather than
+// opening another tab.
+function inThisTab(e) {
+  return !e.metaKey && !e.ctrlKey && !e.shiftKey;
+}
+
+// A recipe opened from a step on a page with a way back takes it along. In
+// cook mode, setupCook notes that page itself.
+document.addEventListener("click", (e) => {
+  const link = e.target.closest("[data-recipe-link]");
+  if (!link || !inThisTab(e) || document.querySelector("[data-cook]")) return;
+  const backs = cookBacks();
+  const back = backs[document.querySelector("[data-cook-back]")?.dataset.cookBack];
+  if (back) saveCookBacks({ ...backs, [link.dataset.recipeLink]: { ...back, at: Date.now() } });
+});
+
+// shownTimer picks the timer the way back shows: one that is over, first of
+// the recipe it leads to and else of those further back, or the next to ring.
+// rang are the recipes a timer rang for on this page.
+function shownTimer(back, all, rang) {
+  const way = [];
+  const backs = cookBacks();
+  for (let b = back; b && !way.includes(b.cook); b = backs[b.cook]) way.push(b.cook);
+  const over = [...way, ...rang].find((id) => Object.values(loadTimers(id)).some((t) => t.done));
+  if (over) return { id: over };
+  const ends = Object.keys(all).flatMap((id) => Object.values(loadTimers(id)).flatMap((t) => (t.end ? [{ id, end: t.end }] : [])));
+  return ends.sort((a, b) => a.end - b.end)[0];
+}
+
+function setupCookBack() {
+  // A signed-out page: the session may have ended without a sign-out here.
+  if (!document.documentElement.dataset.viewer) clearCooking();
+  // Drops what is too old or someone else's.
+  saveCookBacks(cookBacks());
+  const link = document.querySelector("[data-cook-back]");
+  const back = link && cookBacks()[link.dataset.cookBack];
+  if (!back) return;
+  const { label, done, alert, cookBack: here } = link.dataset;
+  link.href = back.href;
+  link.hidden = false;
+
+  const name = link.querySelector("[data-cook-back-name]");
+  const time = link.querySelector("[data-cook-back-time]");
+  const put = (el, text) => {
+    if (el.textContent !== text) el.textContent = text;
+  };
+  // Every recipe's timers ring here, but for those cook mode runs itself.
+  const others = () => {
+    const all = { [back.cook]: { name: back.name }, ...cooks() };
+    if (document.querySelector("[data-cook]")) delete all[here];
+    return all;
+  };
+  const rang = [];
+  const tick = () => {
+    const all = others();
+    // Read each time: the browser's Back can show this page as it was left.
+    for (const [id, cook] of Object.entries(all)) {
+      for (const i of ringTimers(id, loadTimers(id))) {
+        rang.push(id);
+        put(document.querySelector("[data-cook-back-announce]"), alert.replace("{n}", String(Number(i) + 1)).replace("{name}", () => cook.name));
+      }
+    }
+    const timer = shownTimer(back, all, rang);
+    // Another recipe's timer goes by its name.
+    const whose = timer && timer.id !== back.cook && all[timer.id] ? " · " + all[timer.id].name : "";
+    put(name, label.replace("{name}", () => back.name) + whose);
+    time.hidden = !timer;
+    if (timer) put(time, timer.end ? clock((timer.end - Date.now()) / 1000) : done);
+  };
+  tick();
+  const ticking = setInterval(tick, 250);
+  document.addEventListener("visibilitychange", tick);
+  if (Object.keys(others()).some((id) => Object.values(loadTimers(id)).some((t) => t.end))) {
+    // The tap that started the timer was on another page. Some browsers want
+    // one here too before they allow sound.
+    unlockAudio();
+    for (const type of ["pointerdown", "keydown"]) document.addEventListener(type, () => audio?.resume().catch(() => {}), { once: true });
+  }
+
+  // The recipe may have been deleted meanwhile.
+  fetch(back.href, { method: "HEAD" })
+    .then((res) => {
+      if (res.status !== 404) return;
+      clearInterval(ticking);
+      document.removeEventListener("visibilitychange", tick);
+      link.hidden = true;
+      // The way back from there is the way back from here now.
+      const before = cookBacks()[back.cook];
+      endCooking(back.cook);
+      forgetTimers(back.cook);
+      if (before && before.cook !== here) {
+        saveCookBacks({ ...cookBacks(), [here]: before });
+        setupCookBack();
+      }
+    })
+    .catch(() => {}); // no connection
+}
+
 // Cook mode shows one step at a time, keeps the screen awake while the
-// page is visible, and runs step timers. Timers keep their end times in
-// sessionStorage, so a reload or a detour to the recipe keeps them.
+// page is visible, and runs step timers.
 function setupCook() {
   const root = document.querySelector("[data-cook]");
   if (!root) return;
   const label = (name, vars) => Object.entries(vars).reduce((s, [k, v]) => s.replace("{" + k + "}", v), root.dataset[name]);
-  const key = "mise.cook." + root.dataset.cook;
+  const recipe = root.dataset.cook;
   const steps = [...root.querySelectorAll("[data-cook-step]")];
   const announce = root.querySelector("[data-cook-announce]");
 
@@ -361,6 +592,26 @@ function setupCook() {
     steps[i].querySelector(".cook__count").focus();
   };
 
+  saveCooks({
+    ...cooks(),
+    [recipe]: { name: root.querySelector(".cook__name").textContent, viewer: document.documentElement.dataset.viewer || "" },
+  });
+
+  // Back here, by whatever way, the links back to here have done their job.
+  endCooking(recipe);
+  const leaveBy = (link) => {
+    const url = new URL(location.href);
+    url.searchParams.set("step", String(current + 1));
+    const back = {
+      cook: recipe,
+      href: url.pathname + url.search,
+      name: root.querySelector(".cook__name").textContent,
+      viewer: document.documentElement.dataset.viewer || "",
+      at: Date.now(),
+    };
+    saveCookBacks({ ...cookBacks(), [link.dataset.recipeLink]: back });
+  };
+
   // Wake lock: browsers drop it when the page is hidden; take it again
   // when it is visible.
   const badge = root.querySelector("[data-wake]");
@@ -379,20 +630,7 @@ function setupCook() {
     }
   };
 
-  // Timers: {step: {end}} running, {step: {left}} paused, {step: {done}}.
-  let timers = {};
-  try {
-    timers = JSON.parse(sessionStorage.getItem(key) || "{}") || {};
-  } catch {
-    timers = {};
-  }
-  const save = () => {
-    try {
-      sessionStorage.setItem(key, JSON.stringify(timers));
-    } catch {
-      // Timers still run; they just don't survive a reload.
-    }
-  };
+  let timers = loadTimers(recipe);
   const controls = [...root.querySelectorAll("[data-timer]")];
   const seconds = (box) => Number(box.dataset.seconds);
   const left = (i, box) => {
@@ -424,20 +662,10 @@ function setupCook() {
     }
   };
   const tick = () => {
-    let changed = false;
-    for (const box of controls) {
-      const i = box.dataset.timer;
-      const t = timers[i];
-      if (t && t.end && t.end <= Date.now()) {
-        timers[i] = { done: true };
-        changed = true;
-        announce.textContent = label("cookAlert", { n: String(Number(i) + 1) });
-        // Vibration needs a tap on the page first (not so after a reload).
-        if (navigator.vibrate && navigator.userActivation?.hasBeenActive !== false) navigator.vibrate([300, 150, 300, 150, 300]);
-        beep();
-      }
-    }
-    if (changed) save();
+    // Read each time: the browser's Back can show this page as it was left,
+    // after a timer rang elsewhere.
+    timers = loadTimers(recipe);
+    for (const i of ringTimers(recipe, timers)) announce.textContent = label("cookAlert", { n: String(Number(i) + 1) });
     render();
   };
 
@@ -446,6 +674,12 @@ function setupCook() {
     if (go) {
       e.preventDefault();
       goTo(Number(go.dataset.cookGo));
+      return;
+    }
+    const link = e.target.closest("[data-recipe-link]");
+    if (link) {
+      // Opened in a new tab, cook mode is still here.
+      if (inThisTab(e)) leaveBy(link);
       return;
     }
     const box = e.target.closest("[data-timer]");
@@ -463,21 +697,20 @@ function setupCook() {
     } else {
       return;
     }
-    save();
+    saveTimers(recipe, timers);
     render();
   });
   // Done leaves cook mode; its timers go with it.
   root.querySelector("[data-cook-finish]")?.addEventListener("submit", () => {
-    try {
-      sessionStorage.removeItem(key);
-    } catch {
-      // Nothing to clear.
-    }
+    endCooking(recipe);
+    forgetTimers(recipe);
   });
   document.addEventListener("visibilitychange", () => {
     wake();
     tick();
   });
+
+  window.addEventListener("pageshow", () => endCooking(recipe));
 
   controls.forEach((box) => (box.hidden = false));
   wake();
@@ -798,6 +1031,7 @@ function init() {
   setupSteps();
   setupPhoto();
   setupCook();
+  setupCookBack();
 }
 
 if (document.readyState === "loading") {

@@ -8,8 +8,22 @@ import (
 	"github.com/google/uuid"
 )
 
-// AssistantPath is the chat assistant's page, and the prefix of its routes.
+// AssistantPath is the list of the member's chats, and the prefix of the
+// assistant's routes.
 const AssistantPath = "/assistant"
+
+const (
+	// ChatNewPath starts a chat.
+	ChatNewPath = AssistantPath + "/new"
+	// ChatCurrentPath leads to the latest chat, or to a new one. Pages link
+	// there because devices keep copies of them, which name no chat.
+	ChatCurrentPath = AssistantPath + "/current"
+	// ChatPath is the prefix of the chats' pages.
+	ChatPath = AssistantPath + "/chats"
+)
+
+// ChatHref is a chat's page.
+func ChatHref(id string) string { return ChatPath + "/" + id }
 
 // Reference kinds, as RefView.Kind (assistant.RefKind).
 const (
@@ -43,22 +57,97 @@ type RefView struct {
 // meant when the reference no longer exists.
 func (r RefView) Value() string { return r.Kind + ":" + r.ID + ":" + r.Label }
 
-// AssistantHref is the assistant's page with refs in the next message.
+// AssistantHref is the current chat's page with ref in the next message.
 func AssistantHref(ref *RefView) string {
 	if ref == nil {
-		return AssistantPath
+		return ChatCurrentPath
 	}
-	return AssistantPath + "?ref=" + ref.Kind + ":" + ref.ID
+	return ChatCurrentPath + "?ref=" + ref.Kind + ":" + ref.ID
 }
 
-// AssistantPageView is the assistant's page.
+// ChatLink is a chat in the list, or one that is pointed to.
+type ChatLink struct {
+	ID    string
+	Title string
+	// When is the time or day of its last message.
+	When string
+	// Open marks the chat beside the list; Running one being answered.
+	Open    bool
+	Running bool
+}
+
+// ChatListView is the list of the member's chats.
+type ChatListView struct {
+	Chats []ChatLink
+	// Open is the id of the chat beside the list, if any.
+	Open string
+	// More is how many chats to ask for to see further ones, 0 when these
+	// are all.
+	More int
+	// Closed lists chats that can only be deleted: the assistant is off.
+	Closed bool
+}
+
+// ChatMoreView leads to a chat's older messages, if there are any.
+type ChatMoreView struct {
+	Chat string
+	// Before is the turn they come before, empty for none.
+	Before string
+}
+
+// Href is the page of the older messages.
+func (v ChatMoreView) Href() string { return ChatHref(v.Chat) + "?before=" + v.Before }
+
+// ChatDeleteView asks before deleting a chat.
+type ChatDeleteView struct {
+	ID    string
+	Title string
+	// Running is set while the assistant answers in it.
+	Running bool
+	// From is the chat whose page asks, which is shown again unless it is
+	// the deleted one.
+	From string
+}
+
+// chatReturnHref is where asking about a chat leads back to: the chat from,
+// or the list.
+func chatReturnHref(from string) string {
+	if from == "" {
+		return AssistantPath
+	}
+	return ChatHref(from)
+}
+
+func chatDeleteHref(id, from string) string {
+	if from == "" {
+		return ChatHref(id) + "/delete"
+	}
+	return ChatHref(id) + "/delete?from=" + from
+}
+
+// chatListHref is the same page with more chats in the list.
+func chatListHref(v ChatListView) string {
+	return chatReturnHref(v.Open) + "?chats=" + itoa(v.More)
+}
+
+// AssistantPageView is the page of a chat, with the list of all beside it.
 type AssistantPageView struct {
-	// Off is set when the household has not turned the assistant on; Admin
-	// links to the settings that do.
-	Off   bool
-	Admin bool
+	// Chat is its id, made for it when it is New: not started yet.
+	Chat string
+	New  bool
+	// Home is set on the list's own page: phones show only the list, wider
+	// screens a new chat beside it.
+	Home bool
+	// Older is set on a page of older messages, which has no form.
+	Older bool
+	List  ChatListView
+	// Limit is how many chats List was asked for.
+	Limit int
+	More  ChatMoreView
 	Log   AssistantLogView
-	Form  Form
+	// Elsewhere is the other chat being answered, if any.
+	Elsewhere *ChatLink
+	Form      Form
 	// Current is the reference the page was opened with.
 	Current *RefView
 	// Waiting is set while an answer comes in and the page reloads itself
@@ -74,8 +163,12 @@ type AssistantPageView struct {
 // 15 seconds; assistant.js ends that when the conversation shows the message.
 const assistantPost = "@post('/assistant/messages', {contentType: 'form', retryMaxCount: 4, requestCancellation: el.sending ?? 'auto'})"
 
-// AssistantLogView is the conversation.
+// AssistantLogView is a conversation, or its latest part.
 type AssistantLogView struct {
+	// Chat is its id, empty when there is none yet.
+	Chat string
+	// Gone is set when it was deleted.
+	Gone  bool
 	Turns []AssistantTurnView
 	// Running is the id of the turn being answered, if any.
 	Running string
@@ -93,6 +186,8 @@ type AssistantTurnView struct {
 	Steps   []AssistantStep
 	Lookups []AssistantStep
 	Actions []AssistantAction
+	// Photos are what photo searches found, one entry per recipe.
+	Photos []AssistantPhotos
 	// Pending is set while actions wait for the member; Danger when one of
 	// them deletes.
 	Pending bool
@@ -117,6 +212,34 @@ type AssistantStep struct {
 	// Before is what the step replaced.
 	Before string
 	State  string
+}
+
+// AssistantPhotos are the photos found for a recipe, for the member to
+// choose from.
+type AssistantPhotos struct {
+	// ID is unique on the page.
+	ID         string
+	Recipe     string
+	RecipeHref string
+	// Current is the photo the recipe has, or "". It goes with the choice,
+	// which is refused when it has changed since the member was shown it.
+	Current string
+	// Chosen is the one the member took. Photos are the others then.
+	Chosen *AssistantPhoto
+	Photos []AssistantPhoto
+	// Gone is set when the recipe does not exist any more, Expired when
+	// photos can't be shown any more.
+	Gone, Expired bool
+}
+
+// AssistantPhoto is a photo that was found.
+type AssistantPhoto struct {
+	// Value names it in the form.
+	Value string
+	// Src is its preview through mise, or "" when it has expired.
+	Src    string
+	Title  string
+	Credit CreditView
 }
 
 // Action states, as AssistantAction.State.
@@ -332,4 +455,21 @@ func RefHref(kind, id string) string {
 		return "/plan"
 	}
 	return ""
+}
+
+// maxCreditTitle is how much of a photo's title its credit shows; the page
+// it links to has all of it.
+const maxCreditTitle = 48
+
+func clipTitle(s string) string {
+	r := []rune(s)
+	if len(r) <= maxCreditTitle {
+		return s
+	}
+	cut := string(r[:maxCreditTitle-1])
+	// At a word, unless that leaves too little.
+	if i := strings.LastIndexByte(cut, ' '); i > len(cut)/2 {
+		cut = cut[:i]
+	}
+	return strings.TrimRight(cut, " ,.-–") + "…"
 }

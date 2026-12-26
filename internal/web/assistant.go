@@ -14,20 +14,17 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
-	"github.com/starfederation/datastar-go/datastar"
 
 	"github.com/raphi011/mise/internal/ai"
 	"github.com/raphi011/mise/internal/assistant"
-	"github.com/raphi011/mise/internal/auth"
 	"github.com/raphi011/mise/internal/groceries"
 	"github.com/raphi011/mise/internal/i18n"
-	"github.com/raphi011/mise/internal/live"
 	"github.com/raphi011/mise/internal/store"
 	"github.com/raphi011/mise/internal/ui"
 )
 
-// The chat assistant's pages. A message starts a run in the background;
-// the panel (or the page, without JavaScript) shows the conversation from
+// What the assistant's panel and the Chat pages (chats.go) share. A message
+// starts a run in the background; panel and page show the conversation from
 // the live stream, so it goes on while the member moves around.
 
 const (
@@ -46,70 +43,7 @@ func assistantAbout(p *ui.Page, kind assistant.RefKind, id, name string) {
 	}
 }
 
-// ---- Page ----
-
-func (s *Server) assistantPage(w http.ResponseWriter, r *http.Request) {
-	s.renderAssistant(w, r, http.StatusOK, ui.Form{}, r.URL.Query().Get("ref"), nil)
-}
-
-// renderAssistant renders the assistant's page. current is what it was
-// opened about, as "kind:id"; refs are the references of a message that was
-// not taken, nil to offer just current.
-func (s *Server) renderAssistant(w http.ResponseWriter, r *http.Request, status int, f ui.Form, current string, refs []assistant.Ref) {
-	ctx := r.Context()
-	p := s.page(r, i18n.T(ctx, "assistant.title"), ui.NavNone)
-	if p.Assistant == nil {
-		s.render(w, r, status, ui.AssistantPage(p, ui.AssistantPageView{Off: true, Admin: identity(r).IsAdmin()}))
-		return
-	}
-	p.Assistant.OnPage = true
-	sc, err := s.db.Scope(ctx)
-	if err != nil {
-		s.serverError(w, r, err)
-		return
-	}
-	turns, err := s.assistant.Turns(ctx, sc, identity(r).UserID)
-	if err != nil {
-		s.serverError(w, r, err)
-		return
-	}
-	if r.URL.Query().Get("waiting") != "" && slices.ContainsFunc(turns, assistant.Turn.Pending) {
-		f.Alert = i18n.T(ctx, "assistant.actions.waiting")
-	}
-	v := ui.AssistantPageView{Log: s.assistantLog(ctx, turns), Form: f}
-	about, ok := parseRef(current)
-	if ok {
-		known, _, err := s.resolveRefs(ctx, []assistant.Ref{about})
-		if err != nil {
-			s.serverError(w, r, err)
-			return
-		}
-		if len(known) > 0 {
-			v.Current = new(refView(known[0]))
-		}
-	}
-	if refs == nil && v.Current != nil {
-		v.Refs = []ui.RefView{*v.Current}
-	}
-	for _, ref := range refs {
-		v.Refs = append(v.Refs, refView(ref))
-	}
-	if v.Log.Running != "" && r.Method == http.MethodGet {
-		// Nothing can be sent meanwhile, so the field is off and the reload
-		// takes no typed text with it.
-		p.Refresh = assistantRefresh
-		v.Waiting = true
-	}
-	// A refused message stays in the field: no reload, but a way on.
-	v.Refused = r.Method != http.MethodGet
-	if v.Form.Value("id") == "" {
-		if v.Form.Values == nil {
-			v.Form.Values = map[string]string{}
-		}
-		v.Form.Values["id"] = store.NewID().String()
-	}
-	s.render(w, r, status, ui.AssistantPage(p, v))
-}
+// ---- References ----
 
 // parseRef reads a reference as forms and links send it: "kind:id", for
 // forms followed by ":label".
@@ -195,7 +129,11 @@ func (s *Server) assistantSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := formOf(r, "id", "text")
-	in := assistant.SendInput{Text: f.Value("text")}
+	in := assistant.SendInput{Text: f.Value("text"), New: r.PostFormValue("new") != ""}
+	if in.Conversation, err = s.postedChat(r, sc, in.New); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
 	// A bad or missing id only loses the protection against sending twice.
 	in.ID, _ = uuid.Parse(f.Value("id"))
 	for _, raw := range r.PostForm["ref"] {
@@ -234,22 +172,41 @@ func (s *Server) assistantSend(w http.ResponseWriter, r *http.Request) {
 		}
 		f.Alert = i18n.T(ctx, msg)
 	}
+	elsewhere, eerr := s.chatElsewhere(ctx, sc, identity(r).UserID, in.Conversation)
+	if eerr != nil {
+		s.serverError(w, r, eerr)
+		return
+	}
+	if errors.Is(err, assistant.ErrBusy) && elsewhere != nil {
+		f.Alert = i18n.T(ctx, "assistant.error.busyElsewhere")
+	}
 	switch {
 	case err == nil && isDatastar(r):
 		// The stream shows the turn. Sent from here as well, an early
 		// state could arrive after a later one.
-		s.sendPatches(w, r, patchTempl(ui.AssistantNote("", t.ID.String())))
+		s.sendPatches(w, r, patchTempl(ui.AssistantNote("", t.ID.String(), t.Conversation.String())))
 	case err == nil:
-		s.toAssistant(w, r, t.ID, false)
+		s.toChat(w, r, t.Conversation, t.ID, false)
 	case isDatastar(r):
-		s.sendPatches(w, r, patchTempl(ui.AssistantNote(cmp.Or(f.Error("text"), f.Error("refs"), f.Alert), "")))
+		s.sendPatches(w, r, patchTempl(ui.AssistantNote(cmp.Or(f.Error("text"), f.Error("refs"), f.Alert), "", "")), patchTempl(ui.AssistantElsewhere(elsewhere)))
 	default:
 		// The id may be what was wrong with it.
 		delete(f.Values, "id")
 		if posted == nil {
 			posted = []assistant.Ref{}
 		}
-		s.renderAssistant(w, r, status, f, r.PostFormValue("current"), posted)
+		page := chatPage{form: f, about: r.PostFormValue("current"), refs: posted}
+		gone := errors.Is(err, assistant.ErrNoConversation)
+		page.chat, err = s.assistant.Conversation(ctx, sc, identity(r).UserID, in.Conversation)
+		if page.fresh = errors.Is(err, assistant.ErrNoConversation); err != nil && !page.fresh {
+			s.serverError(w, r, err)
+			return
+		}
+		if gone {
+			// The text is still there to start another one with.
+			page.form.Alert = i18n.T(ctx, "assistant.error.chatGoneNew")
+		}
+		s.renderChat(w, r, status, page)
 	}
 }
 
@@ -263,6 +220,8 @@ func assistantProblem(err error) (msg i18n.Key, status int) {
 		return "assistant.error.tooMany", http.StatusTooManyRequests
 	case errors.Is(err, assistant.ErrNotFound):
 		return "assistant.error.notFound", http.StatusNotFound
+	case errors.Is(err, assistant.ErrNoConversation):
+		return "assistant.error.chatGone", http.StatusNotFound
 	case errors.Is(err, ai.ErrDisabled):
 		return "assistant.error.off", http.StatusForbidden
 	case errors.Is(err, ai.ErrUnreadable):
@@ -271,10 +230,10 @@ func assistantProblem(err error) (msg i18n.Key, status int) {
 	return msg, 0
 }
 
-// toAssistant goes back to the assistant's page after a plain form post, at
-// turn unless it is nil, with what the page was about. waiting has the page
-// say that changes still wait for a decision.
-func (s *Server) toAssistant(w http.ResponseWriter, r *http.Request, turn uuid.UUID, waiting bool) {
+// toChat goes back to a chat's page after a plain form post, at turn unless
+// it is nil, with what the page was about. waiting has the page say that
+// changes still wait for a decision.
+func (s *Server) toChat(w http.ResponseWriter, r *http.Request, chat, turn uuid.UUID, waiting bool) {
 	q := url.Values{}
 	if ref, ok := parseRef(r.PostFormValue("current")); ok {
 		q.Set("ref", string(ref.Kind)+":"+ref.ID)
@@ -282,7 +241,7 @@ func (s *Server) toAssistant(w http.ResponseWriter, r *http.Request, turn uuid.U
 	if waiting {
 		q.Set("waiting", "1")
 	}
-	target := ui.AssistantPath
+	target := ui.ChatHref(chat.String())
 	if len(q) > 0 {
 		target += "?" + q.Encode()
 	}
@@ -292,8 +251,21 @@ func (s *Server) toAssistant(w http.ResponseWriter, r *http.Request, turn uuid.U
 	seeOther(w, r, target)
 }
 
-// assistantChat answers what changes the conversation as a whole.
-func (s *Server) assistantChat(w http.ResponseWriter, r *http.Request, change func(context.Context, store.Scoped, uuid.UUID) error) {
+// postedChat is the chat a form is about. Without one it is the latest, or
+// uuid.Nil when there is none or fresh says that the form starts one.
+func (s *Server) postedChat(r *http.Request, sc store.Scoped, fresh bool) (uuid.UUID, error) {
+	if id, err := uuid.Parse(r.PostFormValue("chat")); err == nil || fresh {
+		return id, nil
+	}
+	c, err := s.assistant.Latest(r.Context(), sc, identity(r).UserID)
+	if errors.Is(err, assistant.ErrNoConversation) {
+		err = nil
+	}
+	return c.ID, err
+}
+
+// assistantStop stops the answer in the chat it is posted from.
+func (s *Server) assistantStop(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	sc, err := s.db.Scope(ctx)
 	if err != nil {
@@ -301,28 +273,25 @@ func (s *Server) assistantChat(w http.ResponseWriter, r *http.Request, change fu
 		return
 	}
 	user := identity(r).UserID
-	if err := change(ctx, sc, user); err != nil {
-		s.serverError(w, r, err)
-		return
-	}
-	if !isDatastar(r) {
-		s.toAssistant(w, r, uuid.Nil, false)
-		return
-	}
-	turns, err := s.assistant.Turns(ctx, sc, user)
+	chat, err := s.postedChat(r, sc, false)
 	if err != nil {
 		s.serverError(w, r, err)
 		return
 	}
-	s.sendPatches(w, r, patchTempl(ui.AssistantLog(s.assistantLog(ctx, turns))), patchTempl(ui.AssistantNote("", "")))
-}
-
-func (s *Server) assistantStop(w http.ResponseWriter, r *http.Request) {
-	s.assistantChat(w, r, s.assistant.Stop)
-}
-
-func (s *Server) assistantClear(w http.ResponseWriter, r *http.Request) {
-	s.assistantChat(w, r, s.assistant.Clear)
+	if err := s.assistant.Stop(ctx, sc, user, chat); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	if !isDatastar(r) {
+		if chat == uuid.Nil {
+			seeOther(w, r, ui.AssistantPath)
+			return
+		}
+		s.toChat(w, r, chat, uuid.Nil, false)
+		return
+	}
+	// The stream shows the stopped turn.
+	s.sendPatches(w, r, patchTempl(ui.AssistantNote("", "", "")))
 }
 
 // decision decides those of a turn's waiting actions that actions names.
@@ -356,23 +325,32 @@ func (s *Server) assistantDecide(w http.ResponseWriter, r *http.Request, decide 
 		case status == 0:
 			s.serverError(w, r, err)
 		case isDatastar(r):
-			s.sendPatches(w, r, patchTempl(ui.AssistantNote(i18n.T(ctx, msg), "")))
+			s.sendPatches(w, r, patchTempl(ui.AssistantNote(i18n.T(ctx, msg), "", "")))
+		case errors.Is(err, assistant.ErrBusy):
+			// Only the running turn itself is.
+			running, _ := s.assistant.Running(identity(r).UserID, sc.HouseholdID())
+			c, err := s.assistant.Conversation(ctx, sc, identity(r).UserID, running.Conversation)
+			if err != nil && !errors.Is(err, assistant.ErrNoConversation) {
+				s.serverError(w, r, err)
+				return
+			}
+			s.renderChat(w, r, status, chatPage{chat: c, fresh: err != nil, form: ui.Form{Alert: i18n.T(ctx, msg)}})
 		default:
-			s.renderAssistant(w, r, status, ui.Form{Alert: i18n.T(ctx, msg)}, "", nil)
+			s.renderChat(w, r, status, chatPage{fresh: true, home: true, form: ui.Form{Alert: i18n.T(ctx, msg)}})
 		}
 		return
 	}
 	// What was not on the card they decided still waits.
 	waiting := t.Pending()
 	if !isDatastar(r) {
-		s.toAssistant(w, r, t.ID, waiting)
+		s.toChat(w, r, t.Conversation, t.ID, waiting)
 		return
 	}
 	var note string
 	if waiting {
 		note = i18n.T(ctx, "assistant.actions.waiting")
 	}
-	s.sendPatches(w, r, patchTempl(ui.AssistantTurn(turnView(ctx, t))), patchTempl(ui.AssistantNote(note, "")))
+	s.sendPatches(w, r, patchTempl(ui.AssistantTurn(s.turnWithPhotos(ctx, t))), patchTempl(ui.AssistantNote(note, "", "")))
 }
 
 // mentioned finds what the @names in text refer to: recipes, lists and
@@ -430,40 +408,15 @@ func (s *Server) mentioned(ctx context.Context, sc store.Scoped, text string) ([
 	return out, nil
 }
 
-// ---- Live ----
-
-// assistantLive follows the viewer's conversation. While an answer comes
-// in only its turn is sent; when it is over, or anything else changed, the
-// whole conversation is.
-func (s *Server) assistantLive(w http.ResponseWriter, r *http.Request, sc store.Scoped, id *auth.Identity) {
-	if !s.assistantOn(r.Context()) {
-		s.notFound(w, r)
-		return
-	}
-	var shown uuid.UUID // the running turn the page has
-	s.serveLive(w, r, id, live.Stream{
-		Refresh: func(ctx context.Context, sse *datastar.ServerSentEventGenerator) error {
-			if t, ok := s.assistant.Running(id.UserID, sc.HouseholdID()); ok && t.ID == shown {
-				return sse.PatchElementTempl(ui.AssistantTurn(turnView(ctx, t)))
-			}
-			turns, err := s.assistant.Turns(ctx, sc, id.UserID)
-			if err != nil {
-				return err
-			}
-			v := s.assistantLog(ctx, turns)
-			shown, _ = uuid.Parse(v.Running)
-			return sse.PatchElementTempl(ui.AssistantLog(v))
-		},
-		Relevant: func(e live.Event) bool { return e.Kind == live.AssistantChanged && e.UserID == id.UserID },
-	})
-}
-
 // ---- Views ----
 
-func (s *Server) assistantLog(ctx context.Context, turns []assistant.Turn) ui.AssistantLogView {
+func (s *Server) assistantLog(ctx context.Context, chat uuid.UUID, turns []assistant.Turn) ui.AssistantLogView {
 	var v ui.AssistantLogView
+	if chat != uuid.Nil {
+		v.Chat = chat.String()
+	}
 	for _, t := range turns {
-		tv := turnView(ctx, t)
+		tv := s.turnWithPhotos(ctx, t)
 		if tv.Running {
 			v.Running = tv.ID
 		}
@@ -491,6 +444,9 @@ func turnView(ctx context.Context, t assistant.Turn) ui.AssistantTurnView {
 		}
 		tool := assistantTool(st.Tool)
 		step.Text = i18n.T(ctx, tool.label)
+		if st.Tool == toolSearchPhotos {
+			step.Href = "" // the label is what was searched for, not the recipe
+		}
 		if tool.lookup && !running {
 			v.Lookups = append(v.Lookups, step)
 			continue
@@ -618,6 +574,7 @@ var toolViews = map[string]toolView{
 	"list_tags":            {label: "assistant.tool.tags", lookup: true},
 	"get_recipe_nutrition": {label: "assistant.tool.nutrition", lookup: true},
 	"search_web_recipes":   {label: "assistant.tool.searchWeb", lookup: true},
+	toolSearchPhotos:       {label: "assistant.tool.searchPhotos", lookup: true},
 	"create_recipe":        {label: "assistant.tool.createRecipe"},
 	"update_recipe":        {label: "assistant.tool.updateRecipe"},
 	"delete_recipe":        {label: "assistant.tool.deleteRecipe", deletes: true},

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/raphi011/mise/internal/ai"
@@ -203,6 +204,51 @@ func TestSettingsHouseholdIsolation(t *testing.T) {
 		}
 		if st, _ := a.s.Settings(t.Context(), a.sc); st.TestOK != nil {
 			t.Error("b's test result landed on a")
+		}
+	})
+}
+
+// The photo search's key is stored sealed, stays when the model's server
+// changes, goes when asked, and is no other household's.
+func TestPixabayKey(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.DB) {
+		ctx := t.Context()
+		a, b := newSettingsEnv(t, db, "a"), newSettingsEnv(t, db, "b")
+		key := func(e *settingsEnv) string {
+			t.Helper()
+			k, err := e.s.PixabayKey(ctx, e.sc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return k
+		}
+		if key(a) != "" {
+			t.Error("a key without settings")
+		}
+		in := ai.SettingsInput{Provider: ai.ProviderOpenAI, Endpoint: "http://one.test/v1", Model: "m", APIKey: "sk", PixabayKey: " 123-abc "}
+		if st := a.save(t, in); !st.HasPixabayKey || st.PixabayKeyUnreadable || key(a) != "123-abc" {
+			t.Errorf("saved %+v, key %q", st, key(a))
+		}
+		b.save(t, ai.SettingsInput{Provider: ai.ProviderOpenAI, Endpoint: "http://one.test/v1", Model: "m"})
+		if key(b) != "" {
+			t.Error("b has a's key")
+		}
+		var stored string
+		if err := db.System().Read().QueryRow(ctx, `SELECT pixabay_key_enc FROM ai_settings WHERE household_id = ?`, a.hh.ID).Scan(&stored); err != nil || strings.Contains(stored, "abc") {
+			t.Errorf("stored %q, %v", stored, err)
+		}
+		in.PixabayKey, in.APIKey, in.Endpoint = "", "", "http://two.test/v1"
+		if st := a.save(t, in); st.HasKey || key(a) != "123-abc" {
+			t.Errorf("another endpoint: %+v, key %q", st, key(a))
+		}
+		in.PixabayKey = "two words"
+		var fe ai.FieldErrors
+		if err := a.s.SaveSettings(ctx, a.sc, a.hh.Admin, in); !errors.As(err, &fe) || fe["pixabay_key"] == "" {
+			t.Errorf("bad key: %v", err)
+		}
+		in.PixabayKey, in.RemovePixabayKey = "", true
+		if st := a.save(t, in); st.HasPixabayKey || key(a) != "" {
+			t.Errorf("removed: %+v", st)
 		}
 	})
 }

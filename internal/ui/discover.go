@@ -145,6 +145,12 @@ type DiscoverPreviewView struct {
 	Alert string
 }
 
+// canImport is whether the import button would get anywhere: only the model
+// reads a page without recipe data. An import made before is still linked.
+func (v DiscoverPreviewView) canImport() bool {
+	return !v.NoRecipe || v.AI || v.Hit.State != ""
+}
+
 // DiscoverPreviewHref is the preview of the recipe at link, opened from
 // the search w.
 func DiscoverPreviewHref(link string, w WebSearch) string {

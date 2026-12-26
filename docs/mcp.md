@@ -30,6 +30,8 @@ Where there is a matching [REST endpoint](api.md#endpoints), a tool does the sam
 
 `set_recipe_photo` takes the image as `image_base64` (bare or a `data:` URL) or as `image_url`, an https link mise downloads: only from public addresses on ports 443 or 80 (checked on every connection, redirects included), JPEG, PNG or WebP, up to 15 MB within 15 seconds. An MCP request carries at most 1 MiB, so base64 photos stay under about 750 KB; send larger ones by URL or through the REST endpoint.
 
+mise's own assistant has one more tool, `search_photos`, which MCP clients don't get: it needs a member who looks at the photos in mise and taps one, and `set_recipe_photo` can't take the credit that many of these photos' licences require.
+
 ## OAuth details
 
 mise is its own OAuth 2.1 authorization server, advertised through the protected-resource metadata in the `401` from `/mcp`:

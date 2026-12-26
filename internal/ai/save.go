@@ -142,7 +142,9 @@ func (s *Service) SaveImport(ctx context.Context, sc store.Scoped, user, id uuid
 	if err != nil {
 		return uuid.Nil, err
 	}
-	in.Photo = photo
+	if in.Photo = photo; photo != "" {
+		in.PhotoCredit = job.Draft.ImageCredit
+	}
 	recipeID, err := s.recipes.CreateWith(ctx, sc, user, in, func(ctx context.Context, q store.Querier) error {
 		res, err := q.Exec(ctx, `DELETE FROM import_jobs WHERE household_id = ? AND user_id = ? AND id = ? AND status = 'ready'`,
 			sc.HouseholdID(), user, id)

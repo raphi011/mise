@@ -30,6 +30,7 @@ import (
 	"github.com/raphi011/mise/internal/discover"
 	"github.com/raphi011/mise/internal/groceries"
 	"github.com/raphi011/mise/internal/i18n"
+	"github.com/raphi011/mise/internal/photos"
 	"github.com/raphi011/mise/internal/recipes"
 	"github.com/raphi011/mise/internal/store"
 )
@@ -151,6 +152,8 @@ type toolbox struct {
 	readOnly map[string]bool
 	// webSearches counts the searches of recipe sites.
 	webSearches int
+	// photoSearches counts those for photos.
+	photoSearches int
 	// checked is when the recipes of checked update_recipe actions were
 	// last changed.
 	checked map[string]time.Time
@@ -210,6 +213,8 @@ func (s *Server) openToolbox(ctx context.Context) (*toolbox, error) {
 			Destructive: !b.readOnly[t.Name] && (a == nil || a.DestructiveHint == nil || *a.DestructiveHint),
 		})
 	}
+	b.readOnly[toolSearchPhotos] = true
+	b.tools = append(b.tools, photoSearchTool)
 	return b, nil
 }
 
@@ -276,10 +281,16 @@ func (b *toolbox) Label(tool string, in json.RawMessage) string {
 		// Exactly what the sites get.
 		return discover.Query(v.Query)
 	}
+	if tool == toolSearchPhotos {
+		return photos.Clean(v.Query)
+	}
 	return cmp.Or(v.Query, v.Text, v.Name, v.Recipe.Name, v.URL, v.Date)
 }
 
 func (b *toolbox) Call(ctx context.Context, name string, in json.RawMessage) (assistant.ToolOutput, error) {
+	if name == toolSearchPhotos {
+		return b.searchPhotos(ctx, in)
+	}
 	if name == toolSearchWeb {
 		if b.webSearches >= maxWebSearches {
 			return assistant.ToolOutput{IsError: true,

@@ -257,6 +257,8 @@ templ DiscoverPreview(p Page, v DiscoverPreviewView) {
 templ DiscoverPreviewAction(v DiscoverPreviewView) {
 	<div id="discover-preview-action" class="discover-preview__action">
 		@formAlert(Form{Alert: v.Alert})
-		@discoverAction(v.Hit, v.Search, true)
+		if v.canImport() {
+			@discoverAction(v.Hit, v.Search, true)
+		}
 	</div>
 }

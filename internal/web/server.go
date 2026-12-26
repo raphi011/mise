@@ -26,6 +26,7 @@ import (
 	"github.com/raphi011/mise/internal/live"
 	"github.com/raphi011/mise/internal/mail"
 	"github.com/raphi011/mise/internal/nutrition"
+	"github.com/raphi011/mise/internal/photos"
 	"github.com/raphi011/mise/internal/plan"
 	"github.com/raphi011/mise/internal/recipes"
 	"github.com/raphi011/mise/internal/sso"
@@ -92,6 +93,7 @@ type Server struct {
 	discover *discover.Service
 	// assistant answers chat messages; mcpSchemas caches the tools' schemas.
 	assistant  *assistant.Service
+	photos     *photos.Service
 	mcpSchemas *mcp.SchemaCache
 	images     *images.Store
 	// fetcher downloads from the public internet only: import pages and
@@ -189,6 +191,7 @@ func New(cfg config.Config, db *store.DB, log *slog.Logger) (*Server, error) {
 		DB: db, Publisher: s.live, Log: log}
 	s.ai = ai.New(s.aiConfig)
 	s.discover = discover.New(s.fetcher, discover.Sites(), s.now)
+	s.photos = photos.New(photos.Config{Fetcher: s.fetcher, Now: s.now})
 	s.auth = auth.New(db, auth.Config{Log: log, SecureCookie: s.secureCookie, OnSetup: s.seedHousehold})
 	s.assistant = s.newAssistant()
 	if cfg.BaseURL != nil {
@@ -498,13 +501,19 @@ func (s *Server) routes(r *router) {
 	r.read("/items/{id}/nutrition", s.user(s.nutritionPage))
 	r.write(http.MethodPost, "/items/{id}/nutrition", s.user(s.saveNutrition))
 	r.write(http.MethodPost, "/items/{id}/nutrition/clear", s.user(s.clearNutrition))
-	r.read(ui.AssistantPath, s.user(s.assistantPage))
+	r.read(ui.AssistantPath, s.chat(s.chatsPage))
+	r.read(ui.ChatNewPath, s.chat(s.newChatPage))
+	r.read(ui.ChatCurrentPath, s.chat(s.currentChatPage))
+	r.read(ui.ChatPath+"/{id}", s.chat(s.chatPage))
+	r.read(ui.ChatPath+"/{id}/delete", s.user(s.deleteChatPage))
+	r.write(http.MethodPost, ui.ChatPath+"/{id}/delete", s.user(s.deleteChat))
 	r.read(ui.AssistantPath+"/refs", s.user(s.assistantRefs))
-	r.write(http.MethodPost, ui.AssistantPath+"/messages", s.user(s.assistantSend))
-	r.write(http.MethodPost, ui.AssistantPath+"/stop", s.user(s.assistantStop))
-	r.write(http.MethodPost, ui.AssistantPath+"/clear", s.user(s.assistantClear))
-	r.write(http.MethodPost, ui.AssistantPath+"/turns/{id}/confirm", s.user(s.assistantConfirm))
-	r.write(http.MethodPost, ui.AssistantPath+"/turns/{id}/dismiss", s.user(s.assistantDismiss))
+	r.write(http.MethodPost, ui.AssistantPath+"/messages", s.chat(s.assistantSend))
+	r.write(http.MethodPost, ui.AssistantPath+"/stop", s.chat(s.assistantStop))
+	r.write(http.MethodPost, ui.AssistantPath+"/turns/{id}/confirm", s.chat(s.assistantConfirm))
+	r.write(http.MethodPost, ui.AssistantPath+"/turns/{id}/dismiss", s.chat(s.assistantDismiss))
+	r.write(http.MethodPost, ui.AssistantPath+"/turns/{id}/photo", s.chat(s.assistantChoosePhoto))
+	r.read(ui.AssistantPath+"/turns/{id}/photos/{step}/{photo}", s.user(s.assistantPhoto))
 	r.read("/live", s.user(s.liveStream))
 	r.read(ui.OfflinePath, s.user(storable(s.offlinePage)))
 	r.read(ui.OfflinePath+"/index", s.user(s.offlineIndex))

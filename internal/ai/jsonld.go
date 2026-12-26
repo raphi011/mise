@@ -9,21 +9,26 @@ import (
 
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
+
+	"github.com/raphi011/mise/internal/recipes"
 )
 
 // Recipe is a recipe as read from a source (JSON-LD, microdata or the
 // model), before
 // its ingredients are matched to items.
 type Recipe struct {
-	Name        string             `json:"name"`
-	Description string             `json:"description,omitempty"`
-	PrepMin     int                `json:"prep_min,omitempty"` // 0: unknown
-	CookMin     int                `json:"cook_min,omitempty"`
-	Servings    int                `json:"servings,omitempty"`
-	SourceURL   string             `json:"source_url,omitempty"`
-	ImageURL    string             `json:"image_url,omitempty"`
-	Ingredients []SourceIngredient `json:"ingredients,omitempty"`
-	Steps       []Step             `json:"steps,omitempty"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	PrepMin     int    `json:"prep_min,omitempty"` // 0: unknown
+	CookMin     int    `json:"cook_min,omitempty"`
+	Servings    int    `json:"servings,omitempty"`
+	SourceURL   string `json:"source_url,omitempty"`
+	ImageURL    string `json:"image_url,omitempty"`
+	// ImageCredit is what the photo's licence asks to show with it, if the
+	// page says so.
+	ImageCredit *recipes.PhotoCredit `json:"-"`
+	Ingredients []SourceIngredient   `json:"ingredients,omitempty"`
+	Steps       []Step               `json:"steps,omitempty"`
 	// Keywords are tag candidates (keywords, category, cuisine).
 	Keywords []string `json:"keywords,omitempty"`
 }
@@ -63,6 +68,9 @@ func recipeFromNode(node map[string]any, base *url.URL) *Recipe {
 		Description: cleanText(str(node["description"])),
 		SourceURL:   resolve(base, str(node["url"])),
 		ImageURL:    resolve(base, imageURL(node["image"])),
+	}
+	if r.ImageURL != "" {
+		r.ImageCredit = imageCredit(node["image"])
 	}
 	prep, cook, total := duration(node["prepTime"]), duration(node["cookTime"]), duration(node["totalTime"])
 	if cook == 0 && total > prep {
@@ -188,6 +196,42 @@ func imageURL(v any) string {
 		return str(v["contentUrl"])
 	}
 	return ""
+}
+
+// imageCredit reads who to credit for the photo imageURL returns, as mise's
+// public pages say it: an ImageObject with a provider and a license.
+// Without these it is a photo like any other.
+func imageCredit(v any) *recipes.PhotoCredit {
+	switch v := v.(type) {
+	case []any:
+		for _, e := range v {
+			if imageURL(e) != "" {
+				return imageCredit(e)
+			}
+		}
+	case map[string]any:
+		part := func(key, field string) string {
+			m, _ := v[key].(map[string]any)
+			return truncate(cleanText(str(m[field])), maxCreditPart)
+		}
+		address := func(s string) string {
+			if len(s) > maxDraftURL {
+				return ""
+			}
+			return s
+		}
+		m, _ := v["license"].(map[string]any)
+		creator, _ := v["creator"].(map[string]any)
+		c := recipes.PhotoCredit{
+			Source: part("provider", "name"), Title: truncate(cleanText(str(v["name"])), maxCreditPart), PageURL: address(str(v["acquireLicensePage"])),
+			Author: part("creator", "name"), AuthorURL: address(str(creator["url"])),
+			License: part("license", "name"), LicenseURL: address(str(m["url"])),
+		}
+		if c.Source != "" && c.License != "" {
+			return &c
+		}
+	}
+	return nil
 }
 
 var isoDuration = regexp.MustCompile(`^P(?:(\d+)D)?(?:T(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?)?$`)

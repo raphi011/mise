@@ -51,7 +51,7 @@ func (s *Server) cookPage(w http.ResponseWriter, r *http.Request) {
 	}
 	sys := unitSystem(identity(r))
 	amounts := scaledAmounts(ctx, rec, servings, sys)
-	v.Steps = stepParts(rec, amounts, sys, firstInStep)
+	v.Steps = stepParts(rec, amounts, stepLinks(rec.Links), sys, firstInStep)
 	for i, ing := range rec.Ingredients {
 		v.Ingredients = append(v.Ingredients, ui.IngredientView{Name: ing.ItemName, Amount: amounts[i], Note: ing.Note, Optional: ing.Optional, Group: ing.Group})
 	}

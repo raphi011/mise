@@ -1,13 +1,17 @@
 package ui
 
-import "github.com/raphi011/mise/internal/i18n"
+import (
+	"context"
+
+	"github.com/raphi011/mise/internal/i18n"
+)
 
 // assistantStream opens the conversation's live stream. assistant.js adds
-// it when the panel opens and removes it, which ends the stream, when
-// nobody needs it.
+// it, with the address in data-url, when the panel opens and removes it,
+// which ends the stream, when nobody needs it.
 templ assistantStream() {
 	<template data-assistant-stream>
-		<div hidden data-init={ "@get('/live?page=assistant', {filterSignals: {include: /^$/}, retryMaxCount: 1000, requestCancellation: 'cleanup'})" }></div>
+		<div hidden data-url="/live?page=assistant" data-init={ "@get(el.dataset.url, {filterSignals: {include: /^$/}, retryMaxCount: 1000, requestCancellation: 'cleanup'})" }></div>
 	</template>
 }
 
@@ -18,6 +22,7 @@ func assistantTexts(t func(i18n.Key) string) templ.Attributes {
 		"data-stopped-text": t("assistant.stopped"),
 		"data-failed-text":  t("assistant.error.send"),
 		"data-retry-text":   t("assistant.error.retrying"),
+		"data-gone-text":    t("chat.gone"),
 		"data-found-text":   t("assistant.refs.found"),
 		"data-none-text":    t("assistant.refs.none"),
 		"data-remove-text":  t("assistant.refs.remove"),
@@ -51,25 +56,24 @@ templ AssistantDock(w AssistantWidget) {
 		<section class="assistant__panel" id="assistant-panel" role="dialog" aria-labelledby="assistant-title" hidden>
 			<header class="assistant__head">
 				<h2 class="assistant__title" id="assistant-title">{ i18n.T(ctx, "assistant.title") }</h2>
-				@assistantNewChat()
+				<button type="button" class="btn btn--ghost btn--small assistant__new" data-assistant-new>{ i18n.T(ctx, "assistant.new") }</button>
+				<a class="icon-btn" href={ templ.SafeURL(ChatCurrentPath) } data-assistant-full aria-label={ i18n.T(ctx, "chat.full") } title={ i18n.T(ctx, "chat.full") }>
+					@iconExpand()
+				</a>
 				<button type="button" class="icon-btn" data-assistant-close aria-label={ i18n.T(ctx, "assistant.close") }>
 					@iconMinimise()
 				</button>
 			</header>
 			<div class="assistant__scroll" data-assistant-scroll tabindex="0" role="region" aria-label={ i18n.T(ctx, "assistant.log") }>
 				@assistantEmpty(w.Current != nil && w.Current.Kind == RefKindRecipe)
+				@AssistantMore(ChatMoreView{})
+				@AssistantOlder()
 				<div id="assistant-log" class="assistant__log" role="log" aria-live="off" data-loading></div>
 			</div>
 			@assistantComposer(AssistantPageView{})
 		</section>
 		@assistantStream()
 	</aside>
-}
-
-templ assistantNewChat() {
-	<form class="inline-form" method="post" action="/assistant/clear" data-assistant-clear data-on:submit={ postForm("/assistant/clear") }>
-		<button type="submit" class="btn btn--ghost btn--small assistant__new">{ i18n.T(ctx, "assistant.new") }</button>
-	</form>
 }
 
 // assistantEmpty is what an empty conversation shows.
@@ -98,15 +102,54 @@ templ assistantIdea(key i18n.Key) {
 	<li><button type="button" class="chip assistant__idea" data-assistant-idea>{ i18n.T(ctx, key) }</button></li>
 }
 
+// AssistantMore leads to the older messages of a chat. With JavaScript they
+// go into AssistantOlder.
+templ AssistantMore(v ChatMoreView) {
+	<div id="assistant-more" class="assistant__more">
+		if v.Before != "" {
+			<a class="btn btn--ghost btn--small" href={ templ.SafeURL(v.Href()) } data-on:click__prevent={ getAction(v.Href()) } data-assistant-older>{ i18n.T(ctx, "chat.older") }</a>
+		}
+	</div>
+}
+
+// AssistantOlder holds older messages the member asked for. The live stream
+// leaves them alone: it only sends what AssistantLog starts with and later.
+templ AssistantOlder() {
+	<div id="assistant-older" class="assistant__log"></div>
+}
+
+// AssistantTurns are older messages on their way into AssistantOlder.
+templ AssistantTurns(turns []AssistantTurnView) {
+	for _, t := range turns {
+		@AssistantTurn(t)
+	}
+}
+
+// AssistantElsewhere says that another chat is being answered: a member
+// gets one answer at a time.
+templ AssistantElsewhere(c *ChatLink) {
+	<p id="assistant-elsewhere" class="assistant__elsewhere" role="status">
+		if c != nil {
+			<span>
+				{ i18n.T(ctx, "chat.elsewhere") }
+				{ " " }
+				<a href={ templ.SafeURL(ChatHref(c.ID)) }>{ c.Title }</a>
+			</span>
+		}
+	</p>
+}
+
 // AssistantNote is the message under the text field. sent is the id of the
-// message the server took, which tells assistant.js to clear the field.
-templ AssistantNote(msg, sent string) {
+// message the server took and chat where it went, which tells assistant.js
+// to clear the field.
+templ AssistantNote(msg, sent, chat string) {
 	<p
 		id="assistant-note"
 		class="assistant__note"
 		role="alert"
 		if sent != "" {
 			data-sent={ sent }
+			data-chat={ chat }
 		}
 	>
 		if msg != "" {
@@ -115,17 +158,31 @@ templ AssistantNote(msg, sent string) {
 	</p>
 }
 
+// AssistantDone is AssistantNote for something that worked.
+templ AssistantDone(msg string) {
+	<p id="assistant-note" class="assistant__note" role="alert"><span class="assistant__done">{ msg }</span></p>
+}
+
 // assistantComposer is the message form. It is never patched, so typing
 // goes on while an answer comes in. v.Refs are boxes for use without
 // JavaScript, which replaces them with chips.
 templ assistantComposer(v AssistantPageView) {
 	{{ f := v.Form }}
 	<div class="assistant__composer">
+		@AssistantElsewhere(v.Elsewhere)
 		<div class="suggest assistant__suggest" id="assistant-suggest" hidden>
 			<ul class="suggest__options" id="assistant-options" role="listbox" aria-label={ i18n.T(ctx, "assistant.refs.label") }></ul>
 		</div>
 		<form id="assistant-form" method="post" action="/assistant/messages" data-on:submit={ assistantPost } novalidate>
 			<input type="hidden" name="id" value={ f.Value("id") }/>
+			<input type="hidden" name="chat" value={ v.Chat }/>
+			<input
+				type="hidden"
+				name="new"
+				if v.New {
+					value="1"
+				}
+			/>
 			if v.Current != nil {
 				<input type="hidden" name="current" value={ v.Current.Value() }/>
 			}
@@ -164,12 +221,14 @@ templ assistantComposer(v AssistantPageView) {
 					@iconStop()
 				</button>
 			</div>
-			@AssistantNote(f.Error("text")+f.Error("refs")+f.Alert, "")
-			if v.Refused {
-				<p class="assistant__back"><a href={ templ.SafeURL(AssistantPath) }>{ i18n.T(ctx, "assistant.back") }</a></p>
+			@AssistantNote(f.Error("text")+f.Error("refs")+f.Alert, "", "")
+			if v.Refused && !v.New {
+				<p class="assistant__back"><a href={ templ.SafeURL(ChatHref(v.Chat)) }>{ i18n.T(ctx, "assistant.back") }</a></p>
 			}
 		</form>
-		<form id="assistant-stop" class="inline-form" method="post" action="/assistant/stop" data-on:submit={ postForm("/assistant/stop") }></form>
+		<form id="assistant-stop" class="inline-form" method="post" action="/assistant/stop" data-on:submit={ postForm("/assistant/stop") }>
+			<input type="hidden" name="chat" value={ v.Chat }/>
+		</form>
 		<p class="visually-hidden" role="status" aria-live="polite" data-assistant-status></p>
 		<template data-assistant-signin>
 			<span>{ i18n.T(ctx, "assistant.error.signedOut") } <a href="/signin">{ i18n.T(ctx, "signin.submit") }</a></span>
@@ -216,46 +275,206 @@ templ refIcon(kind string) {
 	}
 }
 
-// AssistantPage is the assistant on a page of its own: what the button
-// leads to without JavaScript.
+// AssistantOffPage is what the assistant's addresses show while the
+// household has it turned off. admin links to the setting. The member's
+// chats are listed to delete them, not to open them.
+templ AssistantOffPage(p Page, admin bool, list ChatListView) {
+	@Layout(p) {
+		<div class="card stack narrow">
+			<p class="lead">{ i18n.T(ctx, "assistant.off.body") }</p>
+			if len(list.Chats) > 0 {
+				<p class="muted">{ i18n.T(ctx, "assistant.off.kept") }</p>
+			}
+			if admin {
+				<a class="btn btn--primary" href="/settings/ai">{ i18n.T(ctx, "assistant.off.settings") }</a>
+			}
+		</div>
+		if len(list.Chats) > 0 {
+			<section class="stack narrow chats-kept" aria-labelledby="chats-kept-title">
+				<h2 class="section-title" id="chats-kept-title">{ i18n.T(ctx, "chat.list") }</h2>
+				@ChatList(list)
+			</section>
+		}
+	}
+}
+
+// ChatGonePage answers the address of a chat that does not exist (any
+// more).
+templ ChatGonePage(p Page) {
+	@Layout(p) {
+		<section class="empty" role="alert">
+			<p>{ i18n.T(ctx, "chat.notFound.body") }</p>
+			<p><a href={ templ.SafeURL(AssistantPath) }>{ i18n.T(ctx, "chat.all") }</a></p>
+		</section>
+	}
+}
+
+// AssistantPage is a chat with the list of all chats. Phones show one of
+// the two; the page's back link leads from the chat to the list.
 templ AssistantPage(p Page, v AssistantPageView) {
 	@Layout(p) {
-		if v.Off {
-			<div class="card stack narrow">
-				<p class="lead">{ i18n.T(ctx, "assistant.off.body") }</p>
-				if v.Admin {
-					<a class="btn btn--primary" href="/settings/ai">{ i18n.T(ctx, "assistant.off.settings") }</a>
-				}
+		<section class={ "chats", templ.KV("chats--home", v.Home) } aria-label={ i18n.T(ctx, "chat.list") }>
+			<a class="btn btn--secondary btn--block chats__new" href={ templ.SafeURL(ChatNewPath) }>
+				@iconPlus(18)
+				{ i18n.T(ctx, "assistant.new") }
+			</a>
+			@ChatList(v.List)
+			<p class="fine-print chats__note">{ i18n.T(ctx, "chat.private") }</p>
+		</section>
+		if v.Older {
+			<div id="assistant" class="assistant assistant--page">
+				@AssistantMore(v.More)
+				@AssistantLog(v.Log)
+				@AssistantNote("", "", "")
+				<p><a href={ templ.SafeURL(ChatHref(v.Chat)) }>{ i18n.T(ctx, "chat.newest") }</a></p>
 			</div>
 		} else {
 			<div
 				id="assistant"
 				class="assistant assistant--page"
 				data-assistant="page"
+				data-chat={ v.Chat }
+				data-new?={ v.New }
+				data-home?={ v.Home }
+				data-chats={ itoa(v.Limit) }
 				{ currentAttrs(v.Current)... }
 				{ assistantTexts(func(k i18n.Key) string { return i18n.T(ctx, k) })... }
 			>
 				@assistantEmpty(v.Current != nil && v.Current.Kind == RefKindRecipe)
+				@AssistantMore(v.More)
+				@AssistantOlder()
 				@AssistantLog(v.Log)
 				@assistantComposer(v)
 				@assistantStream()
 			</div>
 		}
+		@EmptySheet()
 	}
 }
 
-// AssistantLog is the conversation. data-running names the turn being
-// answered.
+// ChatList is the member's chats, the last active first.
+templ ChatList(v ChatListView) {
+	<div id="chat-list" class="chats__list">
+		if len(v.Chats) == 0 {
+			<p class="muted chats__empty">{ i18n.T(ctx, "chat.empty") }</p>
+		} else {
+			<ul class="chats__items" role="list">
+				for _, c := range v.Chats {
+					<li class="chats__item" id={ "chat-" + c.ID }>
+						if v.Closed {
+							<div class="chats__link">
+								@chatLinkText(c)
+							</div>
+						} else {
+							<a
+								class="chats__link"
+								href={ templ.SafeURL(ChatHref(c.ID)) }
+								if c.Open {
+									aria-current="page"
+								}
+							>
+								@chatLinkText(c)
+							</a>
+						}
+						@chatDeleteLink(c.ID, v.Open, i18n.T(ctx, "chat.deleteNamed", c.Title))
+					</li>
+				}
+			</ul>
+		}
+		if v.More > 0 {
+			<a class="btn btn--ghost btn--small" href={ templ.SafeURL(chatListHref(v)) }>{ i18n.T(ctx, "chat.more") }</a>
+		}
+	</div>
+}
+
+templ chatLinkText(c ChatLink) {
+	<span class="chats__title">{ c.Title }</span>
+	if c.Running {
+		<span class="chats__when chats__when--running">{ i18n.T(ctx, "chat.running") }</span>
+	} else {
+		<span class="chats__when">{ c.When }</span>
+	}
+}
+
+templ chatDeleteLink(id, from, label string) {
+	<a class="icon-btn chats__delete" href={ templ.SafeURL(chatDeleteHref(id, from)) } data-on:click__prevent={ getAction(chatDeleteHref(id, from)) } aria-label={ label } title={ i18n.T(ctx, "chat.delete") }>
+		@iconTrash()
+	</a>
+}
+
+// ChatActions are the open chat's own buttons in the page header; a new
+// chat has none. id is patched in once it is started.
+templ ChatActions(id string) {
+	<div id="chat-actions">
+		if id != "" {
+			@chatDeleteLink(id, id, i18n.T(ctx, "chat.delete"))
+		}
+	</div>
+}
+
+// ChatDeleteDialog asks before deleting a chat, over the page.
+templ ChatDeleteDialog(v ChatDeleteView) {
+	<div id="sheet">
+		<dialog id="chat-delete" class="confirm-dialog" role="alertdialog" aria-labelledby="delete-title" aria-describedby="delete-body" data-init="el.open || el.showModal()" data-on:close="el.remove()">
+			@chatDeleteBody(v, true)
+		</dialog>
+	</div>
+}
+
+// ChatDeletePage asks before deleting a chat, as a page.
+templ ChatDeletePage(p Page, v ChatDeleteView) {
+	@Layout(p) {
+		<div class="narrow sheet">
+			@chatDeleteBody(v, false)
+		</div>
+	}
+}
+
+templ chatDeleteBody(v ChatDeleteView, modal bool) {
+	<span class="confirm-dialog__icon confirm-dialog__icon--danger" aria-hidden="true">
+		@iconTrash()
+	</span>
+	<h2 class="sheet__title" id="delete-title">{ i18n.T(ctx, "chat.delete.title") }</h2>
+	<p class="confirm-dialog__body" id="delete-body">
+		{ i18n.T(ctx, "chat.delete.body", v.Title) }
+		if v.Running {
+			{ " " + i18n.T(ctx, "chat.delete.running") }
+		}
+	</p>
+	<div class="confirm-dialog__actions">
+		<form method="post" action={ templ.SafeURL(ChatHref(v.ID) + "/delete") } data-on:submit={ postForm(ChatHref(v.ID) + "/delete") } data-chat-delete={ v.ID }>
+			<input type="hidden" name="from" value={ v.From }/>
+			<button type="submit" class="btn btn--danger btn--block btn--tall">{ i18n.T(ctx, "chat.delete.confirm") }</button>
+		</form>
+		if modal {
+			<button type="button" class="btn btn--secondary btn--block btn--tall" data-on:click="el.closest('dialog').close()">{ i18n.T(ctx, "chat.delete.keep") }</button>
+		} else {
+			<a class="btn btn--secondary btn--block btn--tall" href={ templ.SafeURL(chatReturnHref(v.From)) }>{ i18n.T(ctx, "chat.delete.keep") }</a>
+		}
+	</div>
+}
+
+// AssistantLog is the conversation, or its latest part. data-running names
+// the turn being answered.
 templ AssistantLog(v AssistantLogView) {
 	<div
 		id="assistant-log"
 		class="assistant__log"
 		role="log"
 		aria-live="off"
+		data-chat={ v.Chat }
+		data-gone?={ v.Gone }
 		if v.Running != "" {
 			data-running={ v.Running }
 		}
 	>
+		if v.Gone {
+			<p class="muted">
+				{ i18n.T(ctx, "chat.gone") }
+				{ " " }
+				<a href={ templ.SafeURL(AssistantPath) }>{ i18n.T(ctx, "chat.all") }</a>
+			</p>
+		}
 		for _, t := range v.Turns {
 			@AssistantTurn(t)
 		}
@@ -331,6 +550,9 @@ templ AssistantTurn(v AssistantTurnView) {
 						}
 					</div>
 				</div>
+			}
+			for _, p := range v.Photos {
+				@assistantPhotos(v.ID, p)
 			}
 			if len(v.Actions) > 0 {
 				@assistantActions(v)
@@ -427,6 +649,139 @@ templ replySpan(s ReplySpan) {
 	} else {
 		{ s.Text }
 	}
+}
+
+// assistantPhotos are photos to choose from. Tapping one is the decision,
+// so it says before what it replaces.
+templ assistantPhotos(turn string, v AssistantPhotos) {
+	<section class="turn-photos" id={ "actions-" + v.ID } aria-labelledby={ "actions-title-" + v.ID } tabindex="-1">
+		<h4 class="turn-photos__title" id={ "actions-title-" + v.ID }>
+			{ i18n.T(ctx, "assistant.photos.title") }
+			{ " " }
+			@maybeLink(v.Recipe, v.RecipeHref)
+		</h4>
+		if v.Chosen != nil {
+			<div class="turn-photos__chosen">
+				if v.Chosen.Src != "" {
+					<img src={ v.Chosen.Src } alt=""/>
+				}
+				<div class="turn-photos__chosen-text">
+					<span class="turn-action__state turn-action__state--done">
+						@iconCheck(14)
+						{ i18n.T(ctx, "assistant.photos.chosen") }
+					</span>
+					@photoCaption(v.Chosen.Credit)
+				</div>
+			</div>
+		}
+		switch {
+			case v.Gone:
+				<p class="muted turn-photos__hint">{ i18n.T(ctx, "assistant.photos.gone") }</p>
+			case v.Chosen != nil && len(v.Photos) > 0:
+				<details class="turn-photos__more" data-preserve-attr="open">
+					<summary>
+						{ i18n.T(ctx, "assistant.photos.other") }
+						@chevron()
+					</summary>
+					@photoGrid(turn, v)
+				</details>
+			case len(v.Photos) > 0:
+				@photoGrid(turn, v)
+			case v.Expired && v.Chosen == nil:
+				<p class="muted turn-photos__hint">{ i18n.T(ctx, "assistant.photos.expired") }</p>
+		}
+	</section>
+}
+
+templ photoGrid(turn string, v AssistantPhotos) {
+	<form
+		class="turn-photos__form"
+		method="post"
+		action={ templ.SafeURL("/assistant/turns/" + turn + "/photo") }
+		data-on:submit={ postForm("/assistant/turns/" + turn + "/photo") }
+		data-assistant-decide={ v.ID }
+	>
+		<input type="hidden" name="current" value={ v.Current }/>
+		if v.Current != "" {
+			<p class="turn-photos__hint turn-photos__hint--replaces">
+				@iconAlert(16)
+				<span>{ i18n.T(ctx, "assistant.photos.replaces") }</span>
+			</p>
+		} else {
+			<p class="muted turn-photos__hint">{ i18n.T(ctx, "assistant.photos.pick") }</p>
+		}
+		<ul class="turn-photos__grid" role="list">
+			for _, p := range v.Photos {
+				<li class="turn-photo">
+					<button type="submit" class="turn-photo__pick" name="photo" value={ p.Value } aria-label={ photoPickLabel(ctx, p) }>
+						<img src={ p.Src } alt="" loading="lazy" title={ p.Title }/>
+					</button>
+					@photoCaption(p.Credit)
+				</li>
+			}
+		</ul>
+	</form>
+}
+
+// photoCaption credits a photo where it is offered.
+templ photoCaption(c CreditView) {
+	<p class="turn-photo__credit">
+		if c.Author != "" {
+			<span class="turn-photo__author">{ c.Author }</span>
+		}
+		<span>
+			@creditSource(c)
+			if c.License != "" {
+				{ " · " }
+				@creditLink(c.License, c.LicenseURL)
+			}
+		</span>
+	</p>
+}
+
+// photoCredit is the line under a recipe with the photo's origin.
+templ photoCredit(c *CreditView) {
+	if c != nil {
+		<p class="photo-credit">
+			{ i18n.T(ctx, "recipes.photo.credit") }
+			{ " " }
+			if c.Author != "" {
+				@creditLink(c.Author, c.AuthorURL)
+				{ " · " }
+			}
+			@creditSource(*c)
+			if c.License != "" {
+				{ " · " }
+				@creditLink(c.License, c.LicenseURL)
+			}
+		</p>
+	}
+}
+
+// creditSource links to the photo's page by its title, which licences before
+// CC 4.0 ask for, and names the site.
+templ creditSource(c CreditView) {
+	if c.Title == "" || c.SourceURL == "" {
+		@creditLink(c.Source, c.SourceURL)
+	} else {
+		@creditLink(clipTitle(c.Title), c.SourceURL)
+		{ " · " + c.Source }
+	}
+}
+
+templ creditLink(text, href string) {
+	if href != "" {
+		<a href={ templ.SafeURL(href) } rel="noopener noreferrer nofollow" target="_blank">{ text }</a>
+	} else {
+		{ text }
+	}
+}
+
+func photoPickLabel(ctx context.Context, p AssistantPhoto) string {
+	if p.Credit.Author == "" {
+		return i18n.T(ctx, "assistant.photos.use", p.Title)
+	}
+	return i18n.T(ctx, "assistant.photos.useBy", p.Title, p.Credit.Author)
 }
 
 // assistantActions are the changes of a turn that wait for the member, or
@@ -548,6 +903,14 @@ templ changeText(c AssistantChange, lines []string) {
 			}
 		</details>
 	}
+}
+
+templ iconChat() {
+	<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.6-2.9A7.5 7.5 0 1 1 20.5 11.5z"></path><path d="M9.5 10h7M9.5 13.5h4.5"></path></svg>
+}
+
+templ iconExpand() {
+	<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 5h5v5M19 5l-6 6M10 19H5v-5M5 19l6-6"></path></svg>
 }
 
 templ iconMinimise() {

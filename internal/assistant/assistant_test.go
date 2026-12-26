@@ -74,8 +74,8 @@ func TestRounds(t *testing.T) {
 			!strings.Contains(msgs[2].Text, `add ran: recipe "Dal" (r1)`) {
 			t.Errorf("replay %+v", msgs)
 		}
-		if turns, err := e.s.Turns(t.Context(), e.sc, e.hh.Admin); err != nil || len(turns) != 2 || turns[0].ID != turn.ID {
-			t.Errorf("turns %+v, %v", turns, err)
+		if turns := e.turns(t); len(turns) != 2 || turns[0].ID != turn.ID {
+			t.Errorf("turns %+v", turns)
 		}
 	})
 }
@@ -172,37 +172,44 @@ func TestToolError(t *testing.T) {
 	})
 }
 
-func TestStopAndClear(t *testing.T) {
+func TestStopAndDelete(t *testing.T) {
 	each(t, func(t *testing.T, db *store.DB) {
 		ctx := t.Context()
 		started, again := make(chan struct{}), make(chan struct{})
 		e := newEnv(t, db, uses(call("add", `{}`)), blocks(started, "Partly"), blocks(again, "x"))
-		id := e.send(t, "go").ID
+		sent := e.send(t, "go")
+		id, conv := sent.ID, sent.Conversation
 		<-started
 		running, ok := e.s.Running(e.hh.Admin, e.hh.ID)
 		if !ok || running.Status != StatusRunning || running.Reply != "Partly" {
 			t.Errorf("running %+v", running)
 		}
-		if turns, err := e.s.Turns(ctx, e.sc, e.hh.Admin); err != nil || len(turns) != 1 || turns[0].Reply != "Partly" || turns[0].Status != StatusRunning {
-			t.Errorf("turns overlay %+v, %v", turns, err)
+		if turns := e.turns(t); len(turns) != 1 || turns[0].Reply != "Partly" || turns[0].Status != StatusRunning {
+			t.Errorf("turns overlay %+v", turns)
 		}
-		if err := e.s.Stop(ctx, e.sc, e.hh.Admin); err != nil {
+		if err := e.s.Stop(ctx, e.sc, e.hh.Admin, conv); err != nil {
 			t.Fatal(err)
 		}
 		turn, err := e.s.turn(ctx, e.sc, e.hh.Admin, id)
 		if err != nil || turn.Status != StatusCanceled || turn.Reply != "Partly" || len(turn.Steps) != 1 || turn.Steps[0].State != ai.StepDone {
 			t.Errorf("stopped turn %+v, %v", turn, err)
 		}
-		if err := e.s.Stop(ctx, e.sc, e.hh.Admin); err != nil {
+		if err := e.s.Stop(ctx, e.sc, e.hh.Admin, conv); err != nil {
 			t.Errorf("stop without a run: %v", err)
 		}
 		e.send(t, "more")
 		<-again
-		if err := e.s.Clear(ctx, e.sc, e.hh.Admin); err != nil {
+		if err := e.s.Delete(ctx, e.sc, e.hh.Admin, conv); err != nil {
 			t.Fatal(err)
 		}
-		if turns, err := e.s.Turns(ctx, e.sc, e.hh.Admin); err != nil || len(turns) != 0 {
-			t.Errorf("after clear %+v, %v", turns, err)
+		if turns := turnsOf(t, e.s, e.sc, e.hh.Admin, conv); len(turns) != 0 {
+			t.Errorf("after deleting %+v", turns)
+		}
+		if _, ok := e.s.Running(e.hh.Admin, e.hh.ID); ok {
+			t.Error("the run in the deleted conversation goes on")
+		}
+		if err := e.s.Delete(ctx, e.sc, e.hh.Admin, conv); !errors.Is(err, ErrNoConversation) {
+			t.Errorf("deleted twice: %v", err)
 		}
 	})
 }
@@ -226,8 +233,8 @@ func TestInterrupted(t *testing.T) {
 		cancel()
 		// Another process does not know the run.
 		other := New(e.cfg)
-		if turns, err := other.Turns(t.Context(), e.sc, e.hh.Admin); err != nil || turns[0].Status != StatusFailed || turns[0].ErrorCode != ai.CodeInterrupted {
-			t.Errorf("leftover run %+v, %v", turns, err)
+		if turns := turnsOf(t, other, e.sc, e.hh.Admin, turn.Conversation); turns[0].Status != StatusFailed || turns[0].ErrorCode != ai.CodeInterrupted {
+			t.Errorf("leftover run %+v", turns)
 		}
 		close(release)
 		if turn := e.wait(t, turn.ID); turn.Status != StatusDone || turn.Reply != "Still here." {
@@ -281,7 +288,7 @@ func TestSendRules(t *testing.T) {
 		if _, err := e.s.Send(ctx, e.sc, e.hh.Admin, SendInput{ID: store.NewID(), Text: "other"}); !errors.Is(err, ErrBusy) {
 			t.Errorf("second message: %v", err)
 		}
-		if err := e.s.Stop(ctx, e.sc, e.hh.Admin); err != nil {
+		if err := e.s.Stop(ctx, e.sc, e.hh.Admin, e.turns(t)[0].Conversation); err != nil {
 			t.Fatal(err)
 		}
 		if turn, err := e.s.Send(ctx, e.sc, e.hh.Admin, SendInput{ID: id, Text: "go"}); err != nil || turn.Status != StatusCanceled {
@@ -300,7 +307,7 @@ func TestSendRules(t *testing.T) {
 		if _, err := e.s.Send(ctx, e.sc, e.hh.Admin, SendInput{Text: "hi"}); !errors.Is(err, ai.ErrDisabled) {
 			t.Errorf("disabled: %v", err)
 		}
-		if turns, _ := e.s.Turns(ctx, e.sc, e.hh.Admin); len(turns) != 1 {
+		if turns := e.turns(t); len(turns) != 1 {
 			t.Errorf("refused messages were stored: %+v", turns)
 		}
 	})
@@ -387,13 +394,14 @@ func TestDismissAndBusy(t *testing.T) {
 		ctx := t.Context()
 		started := make(chan struct{})
 		e := newEnv(t, db, uses(call("drop", `{"id":"a"}`)), blocks(started, "x"))
-		id := e.send(t, "go").ID
+		sent := e.send(t, "go")
+		id := sent.ID
 		<-started
 		shown, _ := e.s.Running(e.hh.Admin, e.hh.ID)
 		if _, err := e.s.Confirm(ctx, e.sc, e.hh.Admin, id, ids(shown)); !errors.Is(err, ErrBusy) {
 			t.Errorf("confirm while running: %v", err)
 		}
-		if err := e.s.Stop(ctx, e.sc, e.hh.Admin); err != nil {
+		if err := e.s.Stop(ctx, e.sc, e.hh.Admin, sent.Conversation); err != nil {
 			t.Fatal(err)
 		}
 		turn, err := e.s.Dismiss(ctx, e.sc, e.hh.Admin, id, ids(shown))

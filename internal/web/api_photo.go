@@ -16,6 +16,8 @@ import (
 	"github.com/raphi011/mise/internal/ai"
 	"github.com/raphi011/mise/internal/i18n"
 	"github.com/raphi011/mise/internal/images"
+	"github.com/raphi011/mise/internal/recipes"
+	"github.com/raphi011/mise/internal/store"
 )
 
 // Recipe photos over the API and MCP go through the editor's image store
@@ -67,22 +69,29 @@ func (s *Server) doSetRecipePhoto(ctx context.Context, recipeID uuid.UUID, field
 	if err != nil {
 		return recipeJSON{}, err
 	}
-	me := ctxIdentity(ctx).UserID
-	if _, err := s.recipes.Get(ctx, sc, recipeID, me); err != nil {
-		return recipeJSON{}, err
-	}
-	img, err := open(ctx)
-	if err != nil {
-		return recipeJSON{}, err
-	}
-	hash, err := s.images.Save(ctx, sc.HouseholdID(), img)
-	if err != nil {
-		return recipeJSON{}, photoProblem(ctx, field, err)
-	}
-	if err := s.recipes.SetPhoto(ctx, sc, recipeID, me, hash); err != nil {
+	if _, err := s.storeRecipePhoto(ctx, sc, recipeID, field, nil, nil, open); err != nil {
 		return recipeJSON{}, err
 	}
 	return s.doGetRecipe(ctx, recipeID)
+}
+
+// storeRecipePhoto is doSetRecipePhoto returning the photo's hash. credit
+// and was are those of recipes.SetPhoto.
+func (s *Server) storeRecipePhoto(ctx context.Context, sc store.Scoped, recipeID uuid.UUID, field string, credit *recipes.PhotoCredit, was *string,
+	open func(context.Context) (io.Reader, error)) (string, error) {
+	me := ctxIdentity(ctx).UserID
+	if _, err := s.recipes.Get(ctx, sc, recipeID, me); err != nil {
+		return "", err
+	}
+	img, err := open(ctx)
+	if err != nil {
+		return "", err
+	}
+	hash, err := s.images.Save(ctx, sc.HouseholdID(), img)
+	if err != nil {
+		return "", photoProblem(ctx, field, err)
+	}
+	return hash, s.recipes.SetPhoto(ctx, sc, recipeID, me, hash, credit, was)
 }
 
 func (s *Server) doRemoveRecipePhoto(ctx context.Context, recipeID uuid.UUID) error {
@@ -90,7 +99,7 @@ func (s *Server) doRemoveRecipePhoto(ctx context.Context, recipeID uuid.UUID) er
 	if err != nil {
 		return err
 	}
-	return s.recipes.SetPhoto(ctx, sc, recipeID, ctxIdentity(ctx).UserID, "")
+	return s.recipes.SetPhoto(ctx, sc, recipeID, ctxIdentity(ctx).UserID, "", nil, nil)
 }
 
 // fetchPhoto downloads an image an agent names by URL: https only, from

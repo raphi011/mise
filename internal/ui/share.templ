@@ -108,6 +108,7 @@ templ readOnlyRecipe(v ReadOnlyRecipeView, title bool) {
 						<a href={ templ.SafeURL(v.SourceURL) } rel="noopener noreferrer" target="_blank">{ i18n.T(ctx, "recipes.source", v.SourceHost) }</a>
 					</p>
 				}
+				@photoCredit(v.Credit)
 			</div>
 		</div>
 		<div class="recipe-body">

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -49,14 +50,30 @@ var (
 	ErrNotHTTPS = errors.New("ai: not an https URL")
 )
 
-// pinnedHost is the context key of the host a fetch must stay on.
-type pinnedHost struct{}
+// pinnedHosts is the context key of the hosts a fetch must stay on.
+type pinnedHosts struct{}
+
+// agentKey is the context key of a fetch's User-Agent.
+type agentKey struct{}
+
+// WithUserAgent has fetches with the context name themselves agent.
+func WithUserAgent(ctx context.Context, agent string) context.Context {
+	return context.WithValue(ctx, agentKey{}, agent)
+}
+
+func pinned(hosts []string, u *url.URL) bool {
+	return slices.ContainsFunc(hosts, func(h string) bool { return strings.EqualFold(u.Hostname(), h) })
+}
 
 // httpsOnly is the context key marking a fetch that must stay on https.
 type httpsOnly struct{}
 
 // StatusError is a response with a status other than 200.
-type StatusError struct{ Code int }
+type StatusError struct {
+	Code int
+	// RetryAfter is how long the server asked to wait, or 0.
+	RetryAfter time.Duration
+}
 
 func (e *StatusError) Error() string { return "ai: HTTP status " + strconv.Itoa(e.Code) }
 
@@ -121,7 +138,7 @@ func NewFetcher() *Fetcher {
 			if len(via) > maxRedirects {
 				return ErrTooManyRedirects
 			}
-			if host, ok := req.Context().Value(pinnedHost{}).(string); ok && !strings.EqualFold(req.URL.Hostname(), host) {
+			if hosts, ok := req.Context().Value(pinnedHosts{}).([]string); ok && !pinned(hosts, req.URL) {
 				return ErrOtherHost
 			}
 			if err := checkURL(req.URL); err != nil {
@@ -154,7 +171,7 @@ func (f *Fetcher) TrustForTest(pool *x509.CertPool) *Fetcher {
 // Fetch gets rawURL, expecting a page (HTML, XHTML or plain text) or an
 // image.
 func (f *Fetcher) Fetch(ctx context.Context, rawURL string, kind Kind) (Fetched, error) {
-	return f.fetch(ctx, rawURL, kind, "")
+	return f.fetch(ctx, rawURL, kind)
 }
 
 // FetchOnHost is Fetch for a page or image that must be on host,
@@ -167,10 +184,16 @@ func (f *Fetcher) FetchOnHost(ctx context.Context, rawURL, host string, kind Kin
 // FetchHTTPS is Fetch for a URL that must be https, redirects included
 // (ErrNotHTTPS), as a photo an agent names by URL must be.
 func (f *Fetcher) FetchHTTPS(ctx context.Context, rawURL string, kind Kind) (Fetched, error) {
-	return f.fetch(context.WithValue(ctx, httpsOnly{}, true), rawURL, kind, "")
+	return f.fetch(context.WithValue(ctx, httpsOnly{}, true), rawURL, kind)
 }
 
-func (f *Fetcher) fetch(ctx context.Context, rawURL string, kind Kind, host string) (Fetched, error) {
+// FetchHTTPSOn is FetchHTTPS for a URL that must be on one of hosts,
+// redirects included (ErrOtherHost).
+func (f *Fetcher) FetchHTTPSOn(ctx context.Context, rawURL string, hosts []string, kind Kind) (Fetched, error) {
+	return f.fetch(context.WithValue(ctx, httpsOnly{}, true), rawURL, kind, hosts...)
+}
+
+func (f *Fetcher) fetch(ctx context.Context, rawURL string, kind Kind, hosts ...string) (Fetched, error) {
 	u, err := ParseURL(rawURL)
 	if err != nil {
 		return Fetched{}, err
@@ -178,11 +201,11 @@ func (f *Fetcher) fetch(ctx context.Context, rawURL string, kind Kind, host stri
 	if err := checkHTTPS(ctx, u); err != nil {
 		return Fetched{}, err
 	}
-	if host != "" {
-		if !strings.EqualFold(u.Hostname(), host) {
+	if len(hosts) > 0 {
+		if !pinned(hosts, u) {
 			return Fetched{}, ErrOtherHost
 		}
-		ctx = context.WithValue(ctx, pinnedHost{}, host)
+		ctx = context.WithValue(ctx, pinnedHosts{}, hosts)
 	}
 	ctx, cancel := context.WithTimeout(ctx, f.timeout)
 	defer cancel()
@@ -190,7 +213,11 @@ func (f *Fetcher) fetch(ctx context.Context, rawURL string, kind Kind, host stri
 	if err != nil {
 		return Fetched{}, ErrBadURL
 	}
-	req.Header.Set("User-Agent", userAgent)
+	agent, ok := ctx.Value(agentKey{}).(string)
+	if !ok {
+		agent = userAgent
+	}
+	req.Header.Set("User-Agent", agent)
 	limit := int64(MaxPageBytes)
 	switch kind {
 	case KindImage:
@@ -207,7 +234,7 @@ func (f *Fetcher) fetch(ctx context.Context, rawURL string, kind Kind, host stri
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK {
-		return Fetched{}, &StatusError{Code: res.StatusCode}
+		return Fetched{}, &StatusError{Code: res.StatusCode, RetryAfter: retryAfter(res.Header)}
 	}
 	ct := res.Header.Get("Content-Type")
 	if !acceptable(ct, kind) {
@@ -224,6 +251,16 @@ func (f *Fetcher) fetch(ctx context.Context, rawURL string, kind Kind, host stri
 		return Fetched{}, ErrTooLarge
 	}
 	return Fetched{URL: res.Request.URL, ContentType: ct, Body: body, Header: res.Header}, nil
+}
+
+// retryAfter reads a Retry-After header in seconds; a date is not used by
+// the servers asked here.
+func retryAfter(h http.Header) time.Duration {
+	n, err := strconv.Atoi(h.Get("Retry-After"))
+	if err != nil || n < 0 {
+		return 0
+	}
+	return min(time.Duration(n)*time.Second, time.Hour)
 }
 
 // unwrapFetchErr surfaces our sentinel errors from inside url.Error and
