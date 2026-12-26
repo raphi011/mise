@@ -157,6 +157,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .nav__links { display: contents; }
 
 .nav__link {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2971,7 +2972,7 @@ button.menu__item:hover { background: var(--surface-2); }
   gap: 20px;
 }
 .cook__head { display: flex; align-items: center; gap: 10px; }
-.cook__exit, .cook__prev {
+.cook__exit, .cook__prev, .cook__assistant {
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -2979,7 +2980,8 @@ button.menu__item:hover { background: var(--surface-2); }
   background: var(--surface-2);
   color: var(--ink);
 }
-.cook__exit { width: var(--target); height: var(--target); border-radius: 22px; }
+.cook__exit, .cook__assistant { width: var(--target); height: var(--target); border-radius: 22px; }
+.cook__assistant { position: relative; }
 .cook__name { flex: 1; min-width: 0; margin: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .cook__awake {
   display: flex;
@@ -2993,6 +2995,8 @@ button.menu__item:hover { background: var(--surface-2); }
   white-space: nowrap;
 }
 .cook__awake[hidden] { display: none; }
+/* Next to the assistant's button, phones have no room for the words. */
+@media (max-width: 767px) { .cook__awake:not(:last-child) .cook__awake-text { display: none; } }
 .cook__chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .cook__chips:not(:has(.cook-chip:not([hidden]))) { display: none; }
 .cook-chip {
@@ -3374,6 +3378,9 @@ details.import-activity:not([open]) { gap: 0; }
 .card.disclosure { padding: 0 14px; }
 .card.disclosure > summary { justify-content: space-between; }
 .card.disclosure > summary .list__text { font-weight: 500; }
+.prompt-note { margin: 0; font-size: 13px; line-height: 1.5; }
+.prompt-fixed { padding: 4px 0 16px; }
+.prompt-fixed__text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.5; color: var(--ink-2); }
 
 /* ---- Households: selector chip, sidebar control, sheet, page ---- */
 .hh-tile {
@@ -3794,13 +3801,12 @@ button.entry__more { border: none; background: transparent; cursor: pointer; }
 
 /* ---- Chat assistant: button, panel, conversation ---- */
 
-/* The button keeps clear of what pages fix or stick to the bottom:
-   --assistant-lift is how much higher it goes there. */
-:root { --assistant-lift: 0px; }
+/* The button floats beside the rail and the sidebar. On phones Chat in the
+   bottom bar takes its place, so that pages have the corner to themselves. */
 .assistant__open {
   position: fixed;
-  right: calc(16px + env(safe-area-inset-right));
-  bottom: calc(var(--nav-height) + 16px + var(--assistant-lift));
+  right: 24px;
+  bottom: 24px;
   z-index: 12;
   width: 56px;
   height: 56px;
@@ -3815,49 +3821,49 @@ button.entry__more { border: none; background: transparent; cursor: pointer; }
 }
 .assistant__open:hover { color: var(--on-strong); transform: translateY(-1px); }
 .assistant__open:active { transform: scale(0.96); }
-.assistant--open .assistant__open { display: none; }
+/* The plan's selection bar takes the button's place. */
+.assistant--open .assistant__open, body:has(.plan--selbar) .assistant__open { display: none; }
 
-.assistant__dot {
+/* On what opens the panel: a dot for a new answer, three dots in a bubble
+   while one is on its way. */
+.assistant-state {
   position: absolute;
   top: -3px;
   right: -3px;
-  width: 16px;
-  height: 16px;
+  box-sizing: content-box;
+  width: 10px;
+  height: 10px;
   border-radius: 8px;
   border: 3px solid var(--ground);
   background: var(--herb);
   display: none;
 }
-.assistant--news .assistant__dot, .assistant--busy .assistant__dot { display: block; }
-.assistant--busy .assistant__dot { background: var(--amber); animation: assistant-pulse 1.2s ease-in-out infinite; }
+.assistant-state[data-assistant-state="news"], .assistant-state[data-assistant-state="busy"] { display: block; }
+.assistant-state[data-assistant-state="busy"] {
+  width: 18px;
+  background: radial-gradient(circle, var(--ground) 1.5px, transparent 2px) 0 / 6px 10px padding-box var(--amber);
+  animation: assistant-pulse 1.2s ease-in-out infinite;
+}
 @keyframes assistant-pulse { 50% { opacity: 0.35; } }
+.nav__link .assistant-state { top: 2px; right: auto; left: calc(50% + 4px); border-color: var(--surface); }
 
-/* Above the groceries' add field and the recipe's "Add to plan". Between
-   phone and desktop the add field scrolls with the list and makes room. */
-@media (max-width: 767px) { body:has(.add-bar) { --assistant-lift: 76px; } }
-@media (min-width: 768px) and (max-width: 1199px) {
-  body:has(.assistant__open) .add-bar { margin-right: 72px; }
-  body:has(.add-bar) { --assistant-lift: -8px; }
-}
-@media (max-width: 899px) { body:has(.recipe-cta) { --assistant-lift: 60px; } }
-/* The plan's selection bar takes the button's place. */
-body:has(.plan--selbar) .assistant__open { display: none; }
-@media (max-width: 767px) {
-  /* Toasts are as high as the raised button. */
-  body:has(.assistant__open):has(.add-bar, .recipe-cta) .toast-region { right: 84px; }
-  /* Room to scroll what is at the end of a page clear of the button. */
-  body:has(.assistant__open) .main { padding-bottom: calc(var(--nav-height) + 92px); }
-  body:has(.assistant__open) .groceries { padding-bottom: 80px; }
-}
+@media (max-width: 767px) { .assistant__open { display: none; } }
 @media (min-width: 768px) {
-  .assistant__open { right: 24px; bottom: calc(24px + var(--assistant-lift)); }
+  .nav .assistant-state { display: none; }
+  /* Room to scroll what is at the end of a page clear of the button. */
   body:has(.assistant__open) .main { padding-bottom: 100px; }
 }
-/* "Add to plan" ends where it sticks, so the button never meets it. The
-   page's 20 px gap below it counts too. */
-@media (max-width: 899px) {
-  body:has(.assistant__open) .main:has(.recipe-cta) { padding-bottom: max(0px, calc(var(--nav-height) - 4px)); }
-  body:has(.assistant__open) .recipe-cta { margin-top: 64px; }
+/* Next to the button, not under it: the groceries' add field and the
+   recipe's "Add to plan". */
+@media (min-width: 768px) and (max-width: 1199px) {
+  body:has(.assistant__open) .add-bar { margin-right: 72px; }
+  body:has(.add-bar) .assistant__open { bottom: 16px; }
+}
+@media (min-width: 768px) and (max-width: 899px) {
+  body:has(.assistant__open) .recipe-cta { bottom: 28px; margin-right: 64px; }
+  /* It ends where it sticks, with the page's 20px gap below it. */
+  body:has(.assistant__open) .main:has(.recipe-cta) { padding-bottom: 8px; }
+  body:has(.recipe-cta) .toast-region { bottom: 96px; }
 }
 
 .assistant__panel {
@@ -3890,6 +3896,7 @@ body:has(.plan--selbar) .assistant__open { display: none; }
     border-radius: 24px;
     box-shadow: var(--shadow-pop);
     overflow: hidden;
+  overflow: clip; /* only the conversation scrolls */
   }
   body:has(.assistant--open) .toast-region { right: 436px; }
   body:has(.assistant--open) .plan-selbar { right: 436px; flex-wrap: wrap; }
@@ -3905,6 +3912,14 @@ body:has(.plan--selbar) .assistant__open { display: none; }
 }
 .assistant__title { flex: 1; margin: 0; font-family: var(--font-display); font-size: 18px; font-weight: 700; }
 .assistant:has(#assistant-log:empty) .assistant__new { display: none; }
+/* On phones the panel is as large as the chat's page already, and Chat in the
+   bar opens it: the way to the other chats is here. */
+@media (max-width: 767px) {
+  .assistant__full { display: none; }
+  .assistant__head .btn { flex-shrink: 0; padding: 0 8px; }
+  .assistant__title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+}
+@media (min-width: 768px) { .assistant__all { display: none; } }
 
 .assistant__scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 16px 20px; }
 .assistant__scroll:focus-visible { outline-offset: -2px; }
@@ -3939,6 +3954,11 @@ body:has(.plan--selbar) .assistant__open { display: none; }
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.turn__photos { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; width: 240px; max-width: 100%; }
+.turn__photos img { width: 100%; height: auto; aspect-ratio: 1; display: block; border-radius: 14px; background: var(--surface-2); object-fit: cover; }
+.turn__photos a { display: block; border-radius: 14px; }
+.turn__photos--one { grid-template-columns: auto; width: auto; }
+.turn__photos--one img { width: auto; height: 200px; max-width: 100%; aspect-ratio: auto; }
 .turn__refs { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 10px; max-width: 100%; }
 .turn__refs li { min-width: 0; }
 .turn__ref { display: flex; align-items: center; gap: 5px; min-height: 24px; color: var(--muted); font-size: 13px; text-decoration: none; }
@@ -4063,9 +4083,30 @@ body:has(.plan--selbar) .assistant__open { display: none; }
 .ref-chip__remove:hover { color: var(--herb-strong); }
 .assistant__ref-box { max-width: 100%; padding-left: 14px; }
 
+/* Photos of the message being written. */
+.assistant__attached:not(:has(.photo-chip)) { display: none; }
+.assistant__attached { margin-bottom: 8px; }
+.assistant__photos { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 8px; }
+.assistant__photo-hint { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
+.photo-chip { position: relative; width: 64px; height: 64px; border-radius: 12px; background: var(--surface-2); }
+.photo-chip__img { width: 100%; height: 100%; display: block; border-radius: inherit; object-fit: cover; }
+.photo-chip__img[hidden] { display: none; }
+.photo-chip__box { display: block; width: 100%; height: 100%; }
+.photo-chip__box input { position: absolute; top: 4px; right: 4px; width: 20px; height: 20px; margin: 0; accent-color: var(--herb); }
+/* The visible cross is small; the target fills the corner. */
+.photo-chip__remove { position: absolute; top: -8px; right: -8px; width: 44px; height: 44px; display: flex; align-items: flex-start; justify-content: flex-end; padding: 4px; border: none; background: none; cursor: pointer; }
+.photo-chip__remove span { width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; border-radius: 12px; background: var(--strong); color: var(--on-strong); }
+.photo-chip--busy::before { content: ""; position: absolute; inset: 21px; border: 2px solid var(--line-strong); border-top-color: var(--herb); border-radius: 50%; animation: import-spin 0.9s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .photo-chip--busy::before { animation: none; } }
+.assistant__files { margin-top: 8px; padding: 0 6px; display: grid; gap: 4px; font-size: 13px; }
+.assistant__files input { max-width: 100%; }
+.assistant__files[hidden] { display: none; }
+@media (scripting: enabled) { .assistant__files { display: none; } }
+
 .assistant__field { display: flex; align-items: flex-end; gap: 2px; padding: 3px; border: 1px solid var(--line-strong); border-radius: 26px; background: var(--surface); }
 .assistant__field:focus-within { border-color: var(--herb); box-shadow: 0 0 0 1px var(--herb); }
 .assistant__at { color: var(--muted); }
+.assistant__at + .assistant__at { margin-left: -6px; }
 .assistant__text {
   flex: 1;
   min-width: 0;
@@ -4080,7 +4121,7 @@ body:has(.plan--selbar) .assistant__open { display: none; }
   line-height: 24px;
 }
 .assistant__field:not(:has(.assistant__at:not([hidden]))) .assistant__text { padding-left: 14px; }
-.assistant__text::placeholder { color: var(--muted); }
+.assistant__text::placeholder { color: var(--muted); white-space: nowrap; }
 .assistant__send { width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; padding: 0; border: none; border-radius: 22px; background: var(--herb); color: var(--on-herb); cursor: pointer; }
 .assistant__send:hover { background: var(--herb-strong); }
 .assistant__send:disabled { background: var(--surface-2); color: var(--muted); cursor: default; }
@@ -4142,6 +4183,7 @@ body:has(.plan--selbar) .assistant__open { display: none; }
 .chats-kept { margin-top: 24px; }
 .chats-kept .chats__item:hover { background: none; }
 .chats__note { margin: 0; padding: 0 12px; text-align: start; }
+.chats__mine { display: flex; align-items: center; min-height: var(--target); padding: 0 12px; font-size: 13px; }
 
 /* A chat's title is a sentence, not a name. */
 .content:has(> .chats) .page-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -4182,6 +4224,6 @@ body:has(.plan--selbar) .assistant__open { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .assistant__open, .assistant__open:hover, .assistant__open:active { transition: none; transform: none; }
-  .assistant__panel--enter, .assistant__dot, .turn-step--running .turn-step__mark, .turn__typing > [aria-hidden] { animation: none !important; }
+  .assistant__panel--enter, .assistant-state, .turn-step--running .turn-step__mark, .turn__typing > [aria-hidden] { animation: none !important; }
 }
 @media print { .chats, .assistant--page .assistant__composer, .assistant:not(.assistant--page) { display: none; } }

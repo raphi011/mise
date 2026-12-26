@@ -509,6 +509,9 @@ func (s *Server) routes(r *router) {
 	r.write(http.MethodPost, ui.ChatPath+"/{id}/delete", s.user(s.deleteChat))
 	r.read(ui.AssistantPath+"/refs", s.user(s.assistantRefs))
 	r.write(http.MethodPost, ui.AssistantPath+"/messages", s.chat(s.assistantSend))
+	r.write(http.MethodPost, ui.AssistantPath+"/photos", s.user(s.assistantAttach))
+	r.write(http.MethodPost, ui.AssistantPath+"/photos/{id}/delete", s.user(s.assistantDetach))
+	r.read(ui.AssistantPath+"/photos/{id}/{size}", s.user(s.assistantAttachment))
 	r.write(http.MethodPost, ui.AssistantPath+"/stop", s.chat(s.assistantStop))
 	r.write(http.MethodPost, ui.AssistantPath+"/turns/{id}/confirm", s.chat(s.assistantConfirm))
 	r.write(http.MethodPost, ui.AssistantPath+"/turns/{id}/dismiss", s.chat(s.assistantDismiss))
@@ -564,6 +567,12 @@ func (s *Server) routes(r *router) {
 	r.read("/settings/ai", s.admin(s.aiSettingsPage))
 	r.write(http.MethodPost, "/settings/ai", s.admin(s.saveAISettings))
 	r.write(http.MethodPost, "/settings/ai/test", s.admin(s.testAISettings))
+	r.read(ui.AssistantPromptPath, s.admin(s.assistantPromptPage))
+	r.write(http.MethodPost, ui.AssistantPromptPath, s.admin(s.saveAssistantPrompt))
+	r.write(http.MethodPost, ui.AssistantPromptPath+"/reset", s.admin(s.resetAssistantPrompt))
+	r.read(ui.InstructionsPath, s.chat(s.instructionsPage))
+	r.write(http.MethodPost, ui.InstructionsPath, s.chat(s.saveInstructions))
+	r.write(http.MethodPost, ui.InstructionsPath+"/delete", s.user(s.deleteInstructions))
 	r.read("/settings/invite", s.admin(s.invitePage))
 	r.write(http.MethodPost, "/settings/invites", s.admin(s.createInvite))
 	r.write(http.MethodPost, "/settings/invites/{id}/revoke", s.admin(s.revokeInvite))
@@ -612,10 +621,11 @@ func (s *Server) page(r *http.Request, title string, nav ui.NavItem) ui.Page {
 		if id.Theme != "system" {
 			p.Theme = id.Theme
 		}
-		// Only whether it is on: this is part of every offline copy's
-		// version. What a page is about is for its handler to add.
+		// Only what the household has turned on: this is part of every
+		// offline copy's version. What a page is about is for its handler
+		// to add.
 		if s.assistantOn(r.Context()) {
-			p.Assistant = &ui.AssistantWidget{}
+			p.Assistant = &ui.AssistantWidget{Sites: s.searchesSites(r.Context())}
 		}
 	}
 	return p

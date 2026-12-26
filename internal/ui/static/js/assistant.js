@@ -1,5 +1,5 @@
 // The chat assistant: the panel and the Chat page, references with @, and
-// sending. Without this script the button is a link to that page, where the
+// sending. Without this script the buttons are links to that page, where the
 // same form posts the plain way.
 //
 // The conversation itself comes from the server, over a live stream that is
@@ -39,8 +39,10 @@ const state = { ...defaults(), ...load() };
 // that the member took off, for as long as the conversation lasts, dropped
 // those of other references taken off this message. pending is the last
 // message sent without an answer yet, as {id, text, refs}.
-const blank = () => ({ draft: "", refs: [], removed: [], dropped: [], pending: null });
-const isBlank = (c) => !c.draft && !c.pending && c.removed.length === 0;
+// photos are the ids of the photos uploaded for the draft.
+const blank = () => ({ draft: "", refs: [], removed: [], dropped: [], photos: [], pending: null });
+const isBlank = (c) => !c.draft && !c.pending && c.removed.length === 0 && c.photos.length === 0;
+for (const c of Object.values(state.chats)) c.photos ??= []; // from before there were any
 
 function save() {
   try {
@@ -50,6 +52,10 @@ function save() {
     // Not kept.
   }
 }
+
+// As in internal/assistant/attachments.go.
+const maxPhotos = 4;
+const photoEdge = 1568;
 
 const chatHref = (id) => `/assistant/chats/${id}`;
 
@@ -110,7 +116,8 @@ function freshChat() {
 function setup(box) {
   const $ = (sel) => box.querySelector(sel);
   const dock = box.dataset.assistant === "dock";
-  const opener = $("#assistant-open");
+  // The page's button, and Chat in the bottom bar on phones.
+  const openers = dock ? [...document.querySelectorAll("[data-assistant-state]")].map((s) => s.closest("a")) : [];
   const panel = $("#assistant-panel");
   const scroller = $("[data-assistant-scroll]") ?? document.scrollingElement;
   const form = $("#assistant-form");
@@ -127,7 +134,10 @@ function setup(box) {
   const phone = matchMedia("(max-width: 767px)");
 
   // On phones the list's page keeps the new chat beside it hidden.
-  const isOpen = () => (dock ? state.open : box.offsetParent !== null);
+  const isOpen = () => (dock ? shown : box.offsetParent !== null);
+  // shown is whether the panel shows here; state.open is what the member
+  // last chose, for the next page.
+  let shown = false;
   const say = (text) => (status.textContent = text);
 
   // ---- The chat ----
@@ -138,6 +148,7 @@ function setup(box) {
   let mine = (state.chats[chat] ??= blank());
   let titled = !dock && chat === state.next; // its title is still to come
   let over = false; // deleted, on its own page
+  let uploads = []; // photos on their way, see Photos
 
   const isNew = () => chat !== "" && chat === state.next;
 
@@ -166,6 +177,7 @@ function setup(box) {
     named();
     size();
     drawChips();
+    drawPhotos();
   }
 
   // turnTo shows another chat in the panel.
@@ -174,7 +186,7 @@ function setup(box) {
     unlock();
     running = null;
     state.busy = false;
-    box.classList.remove("assistant--busy");
+    badge();
     for (const part of ["#assistant-more", "#assistant-older", "#assistant-elsewhere", "#assistant-note"]) $(part).replaceChildren();
     const el = log();
     el.replaceChildren();
@@ -208,11 +220,12 @@ function setup(box) {
     if (state.chat === chat) state.chat = "";
     if (dock) {
       const next = freshChat();
-      if (left.draft) {
+      if (left.draft || left.photos.length > 0) {
         const other = state.chats[next] ?? blank();
-        const gap = other.draft ? "\n\n" : "";
+        const gap = left.draft && other.draft ? "\n\n" : "";
         const moved = (m) => ({ ...m, at: m.at + left.draft.length + gap.length });
-        state.chats[next] = { ...left, pending: null, draft: left.draft + gap + other.draft, refs: [...left.refs, ...other.refs.map(moved)] };
+        state.chats[next] = { ...left, pending: null, draft: left.draft + gap + other.draft, refs: [...left.refs, ...other.refs.map(moved)],
+          photos: [...left.photos, ...other.photos].slice(0, maxPhotos) };
       }
       turnTo(next);
       note().textContent = word("gone");
@@ -335,7 +348,7 @@ function setup(box) {
       state.busy = Boolean(now);
       save();
     }
-    box.classList.toggle("assistant--busy", Boolean(now));
+    badge();
     if (stick && isOpen()) toEnd();
     follow();
   }
@@ -364,12 +377,21 @@ function setup(box) {
     kept = null;
   }
 
-  // news marks the button when an answer came in while the panel is closed.
+  // news marks the buttons when an answer came in while the panel is closed.
   function news() {
     state.news = true;
     save();
-    box.classList.add("assistant--news");
-    opener.setAttribute("aria-label", word("new"));
+    badge();
+  }
+
+  // badge shows on the buttons what goes on behind the closed panel.
+  function badge() {
+    const now = state.busy ? "busy" : state.news ? "news" : "";
+    for (const el of openers) {
+      const mark = el.querySelector("[data-assistant-state]");
+      mark.dataset.assistantState = now;
+      mark.firstElementChild.textContent = now && word(now === "busy" ? "working" : "new");
+    }
   }
 
   new MutationObserver(changed).observe(dock ? scroller : box, {
@@ -612,7 +634,7 @@ function setup(box) {
   function size() {
     field.style.height = "auto";
     if (field.value) field.style.height = `${field.scrollHeight}px`;
-    send.disabled = field.value.trim() === "";
+    send.disabled = uploads.some((u) => u.to === mine) || (field.value.trim() === "" && mine.photos.length === 0);
   }
 
   // typed runs after every change of the text by the member.
@@ -705,6 +727,148 @@ function setup(box) {
     field.setSelectionRange(field.value.length, field.value.length);
   });
 
+  // ---- Photos ----
+
+  // Each is uploaded as it is picked, and the message names it by its id.
+  // uploads are those on their way, as {to, stop}: to is what is kept of the
+  // chat it was picked for.
+  const thumbs = $("[data-assistant-photos]");
+  const files = $("#assistant-files");
+  form.removeAttribute("enctype");
+  files.removeAttribute("name");
+  $("[data-assistant-files]").hidden = true;
+
+  function drawPhotos() {
+    const chip = () => $("[data-assistant-photo]").content.firstElementChild.cloneNode(true);
+    const here = uploads.filter((u) => u.to === mine);
+    thumbs.replaceChildren(
+      ...mine.photos.map((photo, i) => {
+        const li = chip();
+        const input = li.querySelector("input");
+        input.disabled = false;
+        input.value = photo;
+        const img = li.querySelector("img");
+        img.hidden = false;
+        img.src = `/assistant/photos/${photo}/thumb`;
+        dressRemove(li, i, () => {
+          mine.photos = mine.photos.filter((p) => p !== photo);
+          save();
+          // Left there it would go within a day.
+          fetch(`/assistant/photos/${photo}/delete`, { method: "POST", headers: { "Datastar-Request": "true" } }).catch(() => {});
+        });
+        return li;
+      }),
+      ...here.map((u, i) => {
+        const li = chip();
+        li.classList.add("photo-chip--busy");
+        dressRemove(li, mine.photos.length + i, () => {
+          uploads = uploads.filter((o) => o !== u);
+          u.stop.abort();
+        });
+        return li;
+      }),
+    );
+    size();
+  }
+
+  function dressRemove(li, i, remove) {
+    const button = li.querySelector("button");
+    button.setAttribute("aria-label", word("removePhoto", { n: String(i + 1) }));
+    button.addEventListener("click", () => {
+      if (sending) return;
+      remove();
+      drawPhotos();
+      field.focus();
+    });
+  }
+
+  // smaller scales a photo down before it is sent: less to upload, without
+  // its metadata, and as JPEG where the browser can read what mise can't.
+  // The server does all of that again, so what fails here goes as it is.
+  async function smaller(file) {
+    try {
+      const img = await createImageBitmap(file, { imageOrientation: "from-image" });
+      const scale = Math.min(1, photoEdge / Math.max(img.width, img.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(img.width * scale));
+      canvas.height = Math.max(1, Math.round(img.height * scale));
+      const g = canvas.getContext("2d");
+      g.fillStyle = "#fff"; // JPEG has no transparency
+      g.fillRect(0, 0, canvas.width, canvas.height);
+      g.drawImage(img, 0, 0, canvas.width, canvas.height);
+      img.close();
+      return (await new Promise((done) => canvas.toBlob(done, "image/jpeg", 0.9))) ?? file;
+    } catch {
+      return file;
+    }
+  }
+
+  async function upload(file) {
+    const to = mine;
+    const u = { to, stop: new AbortController() };
+    uploads.push(u);
+    drawPhotos();
+    const timer = setTimeout(() => u.stop.abort(), 60000);
+    let problem = word("lost");
+    let photo = "";
+    try {
+      const body = await smaller(file);
+      const res = await fetch("/assistant/photos", {
+        method: "POST",
+        body,
+        headers: { Accept: "application/json", "Content-Type": body.type || "application/octet-stream", "Datastar-Request": "true" },
+        signal: u.stop.signal,
+      });
+      if (res.status === 401) {
+        problem = "";
+        signIn();
+      } else {
+        const answer = await res.json();
+        photo = answer.id ?? "";
+        problem = photo ? "" : (answer.error ?? problem);
+      }
+    } catch {
+      // No connection, or taken off meanwhile.
+    }
+    clearTimeout(timer);
+    if (!uploads.includes(u)) return; // taken off
+    uploads = uploads.filter((o) => o !== u);
+    if (photo) {
+      to.photos.push(photo);
+      save();
+    }
+    size();
+    if (to !== mine) return;
+    drawPhotos();
+    if (problem) note().textContent = problem;
+    else if (photo) say(word("uploaded"));
+  }
+
+  function attach(picked) {
+    if (picked.length === 0 || sending) return;
+    note().textContent = "";
+    const room = maxPhotos - mine.photos.length - uploads.filter((u) => u.to === mine).length;
+    if (picked.length > room) note().textContent = word("many");
+    const taken = picked.slice(0, Math.max(0, room));
+    if (taken.length > 0) say(word("upload"));
+    taken.forEach(upload);
+  }
+
+  $("[data-assistant-attach]").addEventListener("click", () => files.click());
+  files.addEventListener("change", () => {
+    attach([...files.files]);
+    files.value = ""; // so the same photo can be picked again
+    field.focus();
+  });
+  field.addEventListener("paste", (e) => {
+    // Copied text often comes with a picture of itself.
+    if (e.clipboardData.getData("text/plain") !== "") return;
+    const pasted = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/"));
+    if (pasted.length === 0) return;
+    e.preventDefault();
+    attach(pasted);
+  });
+
   // ---- Sending ----
 
   const note = () => $("#assistant-note");
@@ -725,7 +889,7 @@ function setup(box) {
   form.addEventListener(
     "submit",
     (e) => {
-      if (sending || log().dataset.running || field.value.trim() === "") {
+      if (sending || log().dataset.running || send.disabled) {
         e.preventDefault();
         e.stopImmediatePropagation();
         return;
@@ -734,8 +898,8 @@ function setup(box) {
       // The same message keeps its id, so that one whose answer got lost is
       // not answered twice. A changed one is another message.
       const text = field.value;
-      const about = [...form.querySelectorAll('[name="ref"], [name="removed"]')].map((i) => `${i.name}=${i.value}`).join("\n");
-      if (mine.pending?.text !== text || mine.pending.refs !== about) mine.pending = { id: newID(), text, refs: about };
+      const about = [...form.querySelectorAll('[name="ref"], [name="removed"], [name="attached"]:enabled')].map((i) => `${i.name}=${i.value}`).join("\n");
+      if (mine.pending?.text !== text || mine.pending.refs !== about) mine.pending = { id: newID(), text, refs: about, photos: [...mine.photos] };
       save();
       named();
       id.value = mine.pending.id;
@@ -777,11 +941,13 @@ function setup(box) {
     mine.pending = null;
     mine.refs = [];
     mine.dropped = [];
+    mine.photos = [];
     mine.draft = field.value = "";
     note().textContent = "";
     save();
     size();
     drawChips();
+    drawPhotos();
   }
 
   // arrived looks for the message in the conversation, which tells as well
@@ -789,13 +955,18 @@ function setup(box) {
   function arrived() {
     const p = mine.pending;
     if (!p || !document.getElementById(`turn-${p.id}`)) return;
-    if (sending || field.value === p.text) {
+    const sent = p.photos ?? []; // none in what an older version kept
+    const same = field.value === p.text && String(mine.photos) === String(sent);
+    if (sending || same) {
       taken();
       form.sending?.abort();
     } else {
-      // Changed since: what is in the field is another message.
+      // Changed since: what is in the form is another message. The photos
+      // that arrived can't be sent again.
       mine.pending = null;
+      mine.photos = mine.photos.filter((photo) => !sent.includes(photo));
       save();
+      drawPhotos();
     }
   }
 
@@ -852,13 +1023,17 @@ function setup(box) {
 
   // ---- The panel ----
 
+  // Cook mode starts without the panel, which would cover its buttons.
+  const cooking = document.querySelector("[data-cook]") !== null;
+
   // On phones the panel covers the page and follows the visible part of
   // the window, so the keyboard doesn't cover the field.
   function fit() {
     const v = window.visualViewport;
-    const cover = dock && state.open && phone.matches;
+    const cover = dock && shown && phone.matches;
     root.classList.toggle("assistant-covers", cover);
-    for (const el of document.querySelectorAll(".shell")) el.inert = cover;
+    // Cook mode still announces its timers.
+    for (const el of document.querySelectorAll(".shell, .cook > :not([role=alert])")) el.inert = cover;
     if (cover) panel.setAttribute("aria-modal", "true");
     else panel.removeAttribute("aria-modal");
     if (cover && v) {
@@ -868,18 +1043,63 @@ function setup(box) {
     if (stick) toEnd();
   }
 
+  // On wide screens Chat in the navigation is a plain link: the page has its
+  // own button there.
+  const opens = (el) => phone.matches || !el.closest(".nav");
+
+  function dress() {
+    for (const el of openers) {
+      const attrs = { role: "button", "aria-haspopup": "dialog", "aria-controls": panel.id, "aria-expanded": String(shown) };
+      for (const [k, v] of Object.entries(attrs)) {
+        if (opens(el)) el.setAttribute(k, v);
+        else el.removeAttribute(k);
+      }
+    }
+  }
+
+  // On phones the panel is a step in the history, so Back closes it and
+  // stays on the page. It shows there exactly while that step is the current
+  // one: also after a reload, since a phone may drop the page while its
+  // camera is open, but on no other page.
+  const inStep = () => Boolean(history.state?.assistantPanel);
+  let step = inStep();
+
+  function takeStep() {
+    if (!phone.matches || step) return;
+    history.pushState({ ...history.state, assistantPanel: true }, "");
+    step = true;
+  }
+
+  function open() {
+    show(true, "click");
+    takeStep();
+  }
+
+  let leaving = false; // a second tap must not go back twice
+  function close() {
+    if (!step) {
+      show(false, "click");
+    } else if (!leaving) {
+      leaving = true;
+      history.back(); // and popstate closes it
+    }
+  }
+
+  // begin is whether the panel shows as the page does.
+  const begin = () => (phone.matches ? step : state.open && !cooking);
+
+  // show opens or closes the panel. Only what the member does, a click, is
+  // kept for the next page.
   function show(open, how = "") {
-    state.open = open;
+    shown = open;
+    if (how === "click") state.open = open;
     if (open) state.news = false;
     save();
     panel.hidden = !open;
     panel.classList.toggle("assistant__panel--enter", how === "click");
-    opener.setAttribute("aria-expanded", String(open));
     box.classList.toggle("assistant--open", open);
-    if (open) {
-      box.classList.remove("assistant--news");
-      opener.setAttribute("aria-label", opener.title);
-    }
+    dress();
+    badge();
     follow();
     fit();
     typed();
@@ -889,44 +1109,58 @@ function setup(box) {
       toEnd();
       field.focus();
     } else {
-      opener.focus();
+      openers.find((el) => opens(el) && el.getClientRects().length > 0)?.focus({ preventScroll: true });
     }
   }
 
   if (dock) {
-    opener.setAttribute("role", "button");
-    opener.setAttribute("aria-controls", panel.id);
-    // A new tab still gets the assistant's page.
-    opener.addEventListener("click", (e) => {
-      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-      e.preventDefault();
-      show(true, "click");
-    });
-    opener.addEventListener("keydown", (e) => {
-      if (e.key !== " ") return;
-      e.preventDefault();
-      show(true, "click");
-    });
+    for (const el of openers) {
+      // A new tab still gets the assistant's page.
+      el.addEventListener("click", (e) => {
+        if (!opens(el) || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        open();
+      });
+      el.addEventListener("keydown", (e) => {
+        if (!opens(el) || e.key !== " ") return;
+        e.preventDefault();
+        open();
+      });
+    }
     $("[data-assistant-new]").addEventListener("click", () => {
       if (sending) return;
       const next = freshChat();
       if (chat !== next) turnTo(next);
       field.focus();
     });
-    $("[data-assistant-close]").addEventListener("click", () => show(false, "click"));
+    $("[data-assistant-close]").addEventListener("click", close);
     panel.addEventListener("keydown", (e) => {
       if (e.key !== "Escape" || e.isComposing) return;
       e.preventDefault();
-      show(false, "click");
+      close();
     });
     // On a phone the panel would cover the page a link leads to.
     panel.addEventListener("click", (e) => {
       const a = e.target.closest("a[href]");
-      if (!a || !phone.matches || e.metaKey || e.ctrlKey) return;
+      if (!a || !phone.matches || a.target || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       state.open = false;
       save();
+      if (!step) return;
+      // The page takes the panel's place in the history.
+      e.preventDefault();
+      location.replace(a.href);
     });
-    phone.addEventListener("change", fit);
+    window.addEventListener("popstate", () => {
+      leaving = false;
+      if (inStep() === step) return;
+      step = inStep();
+      show(step, "click");
+    });
+    phone.addEventListener("change", () => {
+      if (shown) takeStep();
+      fit();
+      dress();
+    });
     window.visualViewport?.addEventListener("resize", fit);
     window.visualViewport?.addEventListener("scroll", fit);
     // Back from a link: the page as it was left, but the state moved on.
@@ -935,7 +1169,9 @@ function setup(box) {
       // Written on another page since, or sent there.
       Object.assign(state, defaults(), load());
       turnTo(state.chat);
-      show(state.open);
+      step = inStep();
+      leaving = false;
+      show(begin());
     });
   } else {
     window.addEventListener("pageshow", (e) => {
@@ -946,6 +1182,7 @@ function setup(box) {
   // ---- Start ----
 
   $("[data-assistant-at]").hidden = false;
+  $("[data-assistant-attach]").hidden = false;
   $("[data-assistant-ideas]").hidden = false;
   id.value = "";
   field.disabled = false;
@@ -956,9 +1193,9 @@ function setup(box) {
   running = log().dataset.running ?? null;
   // Picked with JavaScript off, or on another page.
   drawChips();
-  box.classList.toggle("assistant--busy", dock ? state.busy : running !== null);
+  drawPhotos();
   if (dock) {
-    show(state.open);
+    show(begin());
     if (state.news) news();
   } else {
     state.busy = running !== null && state.chat === chat;

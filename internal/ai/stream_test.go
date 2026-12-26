@@ -131,6 +131,11 @@ func TestAnthropicStream(t *testing.T) {
 	if !first.Stream || first.CacheControl["type"] != "ephemeral" {
 		t.Errorf("request %s", (*bodies)[0])
 	}
+	// What is the same for every message is cached by itself.
+	var system []map[string]any
+	if err := json.Unmarshal(first.System, &system); err != nil || len(system) != 1 || get(system[0], "cache_control", "type") != "ephemeral" {
+		t.Errorf("system %s, %v", first.System, err)
+	}
 	var tools []map[string]any
 	if err := json.Unmarshal(first.Tools, &tools); err != nil {
 		t.Fatal(err)

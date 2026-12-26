@@ -1,0 +1,79 @@
+package ui
+
+import "github.com/raphi011/mise/internal/i18n"
+
+const (
+	// AssistantPromptPath is where admins change how the assistant works.
+	AssistantPromptPath = "/settings/ai/instructions"
+	// InstructionsPath is where a member writes their own instructions.
+	InstructionsPath = "/settings/assistant"
+)
+
+// AssistantPromptView is the household's part of the assistant's system
+// prompt (admins).
+type AssistantPromptView struct {
+	Form Form
+	// Custom is set when the stored text is not the default.
+	Custom bool
+	// Fixed is the part the app adds after it.
+	Fixed  string
+	Notice string
+}
+
+templ AssistantPrompt(p Page, v AssistantPromptView) {
+	@Layout(p) {
+		<div class="stack">
+			@notice(v.Notice)
+			<form class="card stack" method="post" action={ templ.SafeURL(AssistantPromptPath) } novalidate>
+				@formAlert(v.Form)
+				<div class="field">
+					<label class="field__label" for="assistant-prompt">{ i18n.T(ctx, "ai.prompt.label") }</label>
+					<span class="field__hint">{ i18n.T(ctx, "ai.prompt.hint") }</span>
+					@textarea("assistant-prompt", "prompt", 18, v.Form.Value("prompt"), v.Form.Error("prompt"), "")
+				</div>
+				<div>
+					<button class="btn btn--primary" type="submit">{ i18n.T(ctx, "form.save") }</button>
+				</div>
+			</form>
+			if v.Custom {
+				<div class="card stack">
+					<p class="muted prompt-note">{ i18n.T(ctx, "ai.prompt.resetNote") }</p>
+					@postButton(AssistantPromptPath+"/reset", i18n.T(ctx, "ai.prompt.reset"), "btn btn--secondary", nil)
+				</div>
+			}
+			<details class="card disclosure">
+				<summary class="disclosure__summary">
+					<span class="list__text">{ i18n.T(ctx, "ai.prompt.fixed") }</span>
+					@chevron()
+				</summary>
+				<div class="stack prompt-fixed">
+					<p class="muted prompt-note">{ i18n.T(ctx, "ai.prompt.fixedNote") }</p>
+					<div class="prompt-fixed__text" lang="en">{ v.Fixed }</div>
+				</div>
+			</details>
+		</div>
+	}
+}
+
+// AssistantInstructions is what the member wants the assistant to keep in
+// mind.
+templ AssistantInstructions(p Page, form Form, msg string) {
+	@Layout(p) {
+		<div class="stack">
+			@notice(msg)
+			<form class="card stack" method="post" action={ templ.SafeURL(InstructionsPath) } novalidate>
+				@formAlert(form)
+				<div class="field">
+					<label class="field__label" for="assistant-instructions">{ i18n.T(ctx, "instructions.label") }</label>
+					<span class="field__hint">{ i18n.T(ctx, "instructions.hint") }</span>
+					@textarea("assistant-instructions", "instructions", 6, form.Value("instructions"), form.Error("instructions"), "")
+				</div>
+				<p class="muted prompt-note">{ i18n.T(ctx, "instructions.privacy") }</p>
+				<p class="muted prompt-note">{ i18n.T(ctx, "instructions.allergy") }</p>
+				<div>
+					<button class="btn btn--primary" type="submit">{ i18n.T(ctx, "form.save") }</button>
+				</div>
+			</form>
+		</div>
+	}
+}

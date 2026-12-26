@@ -16,7 +16,7 @@ OAuth needs the public base URL (`MISE_BASE_URL` or the one entered at setup) to
 
 ## Tools
 
-Read: `whoami` (member, household, scope, today's date), `search_recipes`, `get_recipe`, `get_plan`, `list_shopping_lists`, `get_shopping_list`, `suggest_recipes`, `list_tags`, `get_recipe_nutrition`, `search_web_recipes`.
+Read: `whoami` (member, household, scope, today's date), `search_recipes`, `get_recipe`, `get_plan`, `list_shopping_lists`, `get_shopping_list`, `suggest_recipes`, `list_tags`, `get_recipe_nutrition`, `get_cooking_history`, `search_web_recipes`.
 
 Read and write also: `create_recipe`, `update_recipe`, `delete_recipe`, `set_recipe_photo`, `remove_recipe_photo`, `plan_meal`, `remove_meal`, `add_to_shopping_list`, `check_entry`, `uncheck_entry`, `remove_entry`, `update_meal`, `mark_cooked`, `set_favourite`, `add_recipe_to_list`, `update_entry`, `clear_cart`, `create_shopping_list`, `rename_shopping_list`, `delete_shopping_list`, `import_recipe`.
 
@@ -26,11 +26,13 @@ Where there is a matching [REST endpoint](api.md#endpoints), a tool does the sam
 
 `update_recipe` takes an optional `if_updated_at`, the `updated_at` that `get_recipe` returned: when someone changed the recipe since, the update is refused. `update_meal` and `update_entry` change only the fields they are sent; an entry's `name` and `category` belong to its item, so they change wherever the item is used.
 
+`get_cooking_history` lists what was marked as cooked, newest first: recipe, day and member. It filters by `from` and `to` (days in the household's time zone, both included), `recipe_id` and `member` (a name, an id or `me`). `total`, `most_cooked` and `by_member` count everything that matches, also what `limit` (30, at most 200) leaves out. Members who left stay in it, marked `former`; deleted recipes are not in it.
+
 `search_web_recipes` searches the sites the household turned on in Settings › Recipe sites. `import_recipe` starts an import like the one in the app: it returns a `review_url` where the member checks the draft and saves it. A recipe of one of those sites is fetched by its plain address, without any query the link carries. Each member can have three imports running.
 
 `set_recipe_photo` takes the image as `image_base64` (bare or a `data:` URL) or as `image_url`, an https link mise downloads: only from public addresses on ports 443 or 80 (checked on every connection, redirects included), JPEG, PNG or WebP, up to 15 MB within 15 seconds. An MCP request carries at most 1 MiB, so base64 photos stay under about 750 KB; send larger ones by URL or through the REST endpoint.
 
-mise's own assistant has one more tool, `search_photos`, which MCP clients don't get: it needs a member who looks at the photos in mise and taps one, and `set_recipe_photo` can't take the credit that many of these photos' licences require.
+mise's own assistant has two more tools that MCP clients don't get. `update_instructions` changes the member's private instructions for that assistant, after they confirm. `search_photos` needs a member who looks at the photos in mise and taps one, and `set_recipe_photo` can't take the credit that many of these photos' licences require.
 
 ## OAuth details
 

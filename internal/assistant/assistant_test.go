@@ -442,7 +442,7 @@ func TestReplayLimits(t *testing.T) {
 	if got := replayed(turns); len(got) != 4 {
 		t.Errorf("%d turns after a long one", len(got))
 	}
-	for _, m := range conversation([]Turn{{Text: "q", Status: StatusCanceled}}, Turn{Text: "now"}, "", "") {
+	for _, m := range conversation([]Turn{{Text: "q", Status: StatusCanceled}}, Turn{Text: "now"}, "", "", "", nil) {
 		if m.Text == "" {
 			t.Error("empty message")
 		}

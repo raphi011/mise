@@ -580,6 +580,7 @@ func (s *Server) moreReadTools(srv *mcp.Server, id *auth.Identity, lang language
 	addTool(s, srv, id, lang, &mcp.Tool{Name: "search_web_recipes", Title: "Search recipe sites",
 		Description: "Find recipes on the recipe websites the household has chosen. import_recipe imports one.", Annotations: searching},
 		func(ctx context.Context, in mcpWebSearchIn) (webHitsJSON, error) { return s.doSearchWeb(ctx, in.Query) })
+	s.historyTool(srv, id, lang)
 }
 
 // moreWriteTools registers the write tools of this file.

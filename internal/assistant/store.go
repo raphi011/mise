@@ -101,7 +101,7 @@ func (s *Service) list(ctx context.Context, sc store.Scoped, user, conversation 
 			return nil, false, err
 		}
 	}
-	return turns, older, nil
+	return turns, older, s.withAttachments(ctx, sc, user, turns)
 }
 
 // get returns a turn as stored, with its actions as the exact text the
@@ -121,7 +121,12 @@ func (s *Service) getRow(ctx context.Context, sc store.Scoped, user, id uuid.UUI
 		return Turn{}, row, fmt.Errorf("assistant: turn: %w", err)
 	}
 	t, err := row.turn()
-	return t, row, err
+	if err != nil {
+		return t, row, err
+	}
+	one := []Turn{t}
+	err = s.withAttachments(ctx, sc, user, one)
+	return one[0], row, err
 }
 
 // insert stores a new turn. fresh creates its conversation unless it
@@ -157,7 +162,10 @@ func (s *Service) insert(ctx context.Context, sc store.Scoped, user uuid.UUID, t
 				input_tokens, output_tokens, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, '[]', 0, 0, ?, ?)`,
 			t.ID, sc.HouseholdID(), user, t.Conversation, t.Text, refs, string(t.Status), steps, at, at)
-		return err
+		if err != nil {
+			return err
+		}
+		return sendAttachments(ctx, q, sc, user, t)
 	})
 }
 

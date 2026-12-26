@@ -2,6 +2,7 @@ package plan
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -83,6 +84,18 @@ func TestHouseholdIsolation(t *testing.T) {
 			// Dal is planned this week, and Soup was just cooked.
 			if tn, err := s.Tonight(ctx, sc); err != nil || len(tn.Meals) != 0 || tn.Suggestion != nil {
 				t.Errorf("tonight: %+v, %v", tn, err)
+			}
+			if h, err := s.History(ctx, sc, HistoryFilter{Limit: 10}); err != nil || h.Total != 2 || len(h.Cooked) != 2 ||
+				h.Cooked[0].Recipe.ID != own.cookedRecipe || h.Cooked[1].Recipe.ID != own.recipe.ID || len(h.ByMember) != 1 || h.ByMember[0].Member.ID != me {
+				t.Errorf("history: %+v, %v", h, err)
+			}
+			for _, f := range []HistoryFilter{{Recipe: other.recipe.ID, Limit: 10}, {Member: other.hh.Admin, Limit: 10}} {
+				if h, err := s.History(ctx, sc, f); err != nil || h.Total != 0 || len(h.Cooked)+len(h.ByRecipe)+len(h.ByMember) != 0 {
+					t.Errorf("history of other's %+v: %+v, %v", f, h, err)
+				}
+			}
+			if cooks, err := s.Cooks(ctx, sc); err != nil || len(cooks) != 2 || slices.ContainsFunc(cooks, func(c Cook) bool { return c.ID == other.hh.Admin || c.ID == other.hh.Member }) {
+				t.Errorf("cooks: %+v, %v", cooks, err)
 			}
 			_, err := s.Get(ctx, sc, other.meal.ID)
 			notFound("get other's meal", err)

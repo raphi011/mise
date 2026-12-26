@@ -251,7 +251,11 @@ templ nav(p Page) {
 			@navLink("/plan", i18n.T(ctx, "nav.plan"), p.Active == NavPlan, iconPlan())
 			@navLink("/groceries", i18n.T(ctx, "nav.groceries"), p.Active == NavGroceries, iconGroceries())
 			if p.Assistant != nil {
-				@navLink(AssistantPath, i18n.T(ctx, "nav.chat"), p.Active == NavChat, iconChat())
+				@navLink(AssistantPath, i18n.T(ctx, "nav.chat"), p.Active == NavChat, iconChat()) {
+					if !p.Assistant.OnPage {
+						@assistantState()
+					}
+				}
 			}
 		</div>
 		if p.NavExtra != nil {
@@ -275,6 +279,8 @@ templ nav(p Page) {
 	</nav>
 }
 
+// navLink is an entry of the main navigation; its children go after the
+// label.
 templ navLink(href, label string, active bool, icon templ.Component) {
 	<a
 		class="nav__link"
@@ -287,6 +293,7 @@ templ navLink(href, label string, active bool, icon templ.Component) {
 			@icon
 		</span>
 		{ label }
+		{ children... }
 	</a>
 }
 

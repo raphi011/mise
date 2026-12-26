@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/raphi011/mise/internal/assistant"
 	"github.com/raphi011/mise/internal/i18n"
 	"github.com/raphi011/mise/internal/recipes"
 	"github.com/raphi011/mise/internal/store"
@@ -60,6 +61,10 @@ func (s *Server) cookPage(w http.ResponseWriter, r *http.Request) {
 	}
 	p := s.page(r, rec.Name, ui.NavRecipes)
 	p.Theme = "dark"
+	if p.Assistant != nil {
+		p.Assistant.InHeader = true
+		assistantAbout(&p, assistant.RefRecipe, v.ID, rec.Name)
+	}
 	s.render(w, r, http.StatusOK, ui.CookPage(p, v))
 }
 

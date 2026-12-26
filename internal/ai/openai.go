@@ -2,6 +2,7 @@ package ai
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -77,9 +78,9 @@ func (m *openAIModel) Chat(ctx context.Context, req Request) (Response, error) {
 	if err != nil {
 		var apiErr *openai.Error
 		if errors.As(err, &apiErr) {
-			return Response{}, providerError(ctx, err, apiErr.StatusCode, apiErr.Message)
+			return Response{}, providerError(ctx, err, m.model, apiErr.StatusCode, apiErr.Message)
 		}
-		return Response{}, providerError(ctx, err, 0, "")
+		return Response{}, providerError(ctx, err, m.model, 0, "")
 	}
 	if len(res.Choices) == 0 {
 		return Response{}, &ProviderError{Message: "the response has no choices"}
@@ -192,9 +193,9 @@ func (m *openAIModel) readStream(ctx context.Context, params openai.ChatCompleti
 	if err := st.Err(); err != nil {
 		var apiErr *openai.Error
 		if errors.As(err, &apiErr) {
-			return Response{}, providerError(ctx, err, apiErr.StatusCode, apiErr.Message)
+			return Response{}, providerError(ctx, err, m.model, apiErr.StatusCode, apiErr.Message)
 		}
-		return Response{}, providerError(ctx, err, 0, "")
+		return Response{}, providerError(ctx, err, m.model, 0, "")
 	}
 	if ctx.Err() != nil {
 		return Response{}, ctx.Err()
@@ -254,9 +255,26 @@ func (m *openAIModel) messages(req Request) []openai.ChatCompletionMessageParamU
 			}
 			out = append(out, openai.ToolMessage(content, r.CallID))
 		}
-		if msg.Text != "" {
+		switch {
+		case len(msg.Images) > 0:
+			out = append(out, openai.UserMessage(imageParts(msg)))
+		case msg.Text != "":
 			out = append(out, openai.UserMessage(msg.Text))
 		}
 	}
 	return out
+}
+
+// imageParts is a user turn with images. Turns without any stay plain
+// strings, which every compatible server takes.
+func imageParts(msg Message) []openai.ChatCompletionContentPartUnionParam {
+	parts := make([]openai.ChatCompletionContentPartUnionParam, 0, len(msg.Images)+1)
+	for _, img := range msg.Images {
+		parts = append(parts, openai.ImageContentPart(openai.ChatCompletionContentPartImageImageURLParam{
+			URL: "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(img.JPEG)}))
+	}
+	if msg.Text != "" {
+		parts = append(parts, openai.TextContentPart(msg.Text))
+	}
+	return parts
 }

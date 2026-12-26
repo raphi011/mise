@@ -284,8 +284,11 @@ type AccountView struct {
 	Notice       string
 	// SSO is the single sign-on link; nil when SSO is not configured.
 	SSO *SSOLink
-	// Chats leads to chats with the assistant while it is off and nothing
-	// else does.
+	// Assistant leads to the member's instructions for the assistant: it is
+	// on.
+	Assistant bool
+	// Chats leads to what is kept of the assistant (chats, instructions)
+	// while it is off and nothing else does.
 	Chats bool
 }
 
@@ -392,6 +395,15 @@ templ Account(p Page, v AccountView) {
 						</span>
 						@chevron()
 					</a>
+					if v.Assistant {
+						<a class="list__link" href={ templ.SafeURL(InstructionsPath) }>
+							<span class="list__text">
+								<span>{ i18n.T(ctx, "account.instructions") }</span>
+								<span class="muted">{ i18n.T(ctx, "account.instructionsNote") }</span>
+							</span>
+							@chevron()
+						</a>
+					}
 					if v.Chats {
 						<a class="list__link" href={ templ.SafeURL(AssistantPath) }>
 							<span class="list__text">

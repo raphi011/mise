@@ -365,6 +365,8 @@ func errorCode(err error) (ErrorCode, string) {
 	case errors.Is(err, ErrBadURL), errors.Is(err, ErrContentType), errors.Is(err, ErrTooManyRedirects), errors.Is(err, ErrOtherHost), errors.As(err, &se),
 		errors.Is(err, errFetch):
 		return CodeFetchFailed, ""
+	case errors.Is(err, ErrNoImages) && errors.As(err, &pe):
+		return CodeNoImages, truncate(pe.Message, 1000)
 	case errors.As(err, &pe):
 		return CodeProviderError, truncate(pe.Message, 1000)
 	case errors.Is(err, ErrDisabled), errors.Is(err, ErrUnreadable), errors.Is(err, errNoProvider):

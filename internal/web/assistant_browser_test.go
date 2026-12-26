@@ -407,6 +407,161 @@ func TestBrowserChats(t *testing.T) {
 	tb.want("back at the list", `location.pathname === "/assistant" && document.querySelector(".chats__link").innerText.includes("Hello")`)
 }
 
+const (
+	// jsOpener is what a screen reader hears of Chat in the bar.
+	jsOpener = jsNavChat + `.textContent.trim().replace(/\s+/g, " ")`
+	jsPanel  = `!document.getElementById("assistant-panel").hidden`
+	// jsMeets are pairs of controls that float at the bottom of the window
+	// and overlap, or reach out of it.
+	jsMeets = `(() => {
+		const floats = [...document.querySelectorAll("body *")].filter((el) => {
+			const s = getComputedStyle(el);
+			const r = el.getBoundingClientRect();
+			return (s.position === "fixed" || (s.position === "sticky" && s.bottom !== "auto")) && s.display !== "none" && r.width > 1 && r.height > 1;
+		}).map((el) => el.matches(".recipe-cta") ? el.firstElementChild : el);
+		const out = floats.length === 0 ? ["nothing floats"] : [];
+		floats.forEach((a, i) => {
+			const p = a.getBoundingClientRect();
+			if (p.right > innerWidth + 1 || p.bottom > innerHeight + 1) out.push(a.className + " leaves the window");
+			for (const b of floats.slice(i + 1)) {
+				const q = b.getBoundingClientRect();
+				if (p.left < q.right - 1 && q.left < p.right - 1 && p.top < q.bottom - 1 && q.top < p.bottom - 1) out.push(a.className + " meets " + b.className);
+			}
+		});
+		return out.join(", ");
+	})()`
+)
+
+// tap clicks the middle of an element with the mouse.
+func (tb *tab) tap(el string) {
+	tb.t.Helper()
+	var at struct{ X, Y float64 }
+	tb.must(tb.eval(`const r = `+el+`.getBoundingClientRect(); return { X: r.x + r.width / 2, Y: r.y + r.height / 2 }`, &at))
+	for _, typ := range []string{"mousePressed", "mouseReleased"} {
+		tb.must(tb.c.send("Input.dispatchMouseEvent", map[string]any{"type": typ, "x": at.X, "y": at.Y, "button": "left", "clickCount": 1}, tb.session, nil))
+	}
+}
+
+// On phones Chat in the bottom bar opens the panel; nothing floats for it.
+func TestBrowserAssistantBar(t *testing.T) {
+	c := startChrome(t)
+	_, model, anna, tb := assistantSite(t, c)
+	form := soup("Leek soup")
+	for i := range 12 {
+		form.Add("step", fmt.Sprintf("Stir %d times.", i+2))
+		form.Add("step_timer", "")
+	}
+	createRecipe(t, anna, form)
+
+	tb.width(375, 812)
+	tb.open("/recipes/leek-soup")
+	tb.want("no floating button", `document.getElementById("assistant-open").getClientRects().length === 0`)
+	tb.do(`scrollTo(0, 300)`)
+	tb.tap(jsNavChat)
+	tb.want("the panel over the page", jsPanel+` && location.pathname === "/recipes/leek-soup" && `+jsFocus+` === "assistant-text"`)
+	tb.want("the recipe as reference", jsChips+` === "@Leek soup"`)
+	tb.want("all of the window", `(() => { const r = document.getElementById("assistant-panel").getBoundingClientRect(); return r.width === 375 && r.height === 812; })()`)
+	tb.want("a way to all chats", `(() => { const a = document.querySelector(".assistant__all"); return a.getClientRects().length > 0 && a.getAttribute("href") === "/assistant"; })()`)
+
+	// Closed while an answer comes in: back where it was, and Chat tells.
+	hold, release := blocks()
+	defer release()
+	model.play(hold)
+	tb.say("Hi")
+	tb.tap(`document.querySelector("[data-assistant-send]")`)
+	tb.want("answering", `document.querySelector("#assistant-log[data-running]") !== null`)
+	tb.tap(`document.querySelector("[data-assistant-close]")`)
+	tb.want("the page as it was", `!(`+jsPanel+`) && scrollY === 300 && !document.querySelector(".shell").inert && document.activeElement === `+jsNavChat)
+	tb.want("still working", jsOpener+` === "Chat Working on it"`)
+	release()
+	tb.want("a new answer", jsOpener+` === "Chat The assistant has answered"`)
+	tb.key("Escape", "") // nothing to close
+	tb.tap(jsNavChat)
+	tb.want("the answer", jsPanel+` && `+jsLog+`.includes("At last.") && `+jsOpener+` === "Chat"`)
+	tb.tap(`document.querySelector(".assistant__all")`)
+	tb.want("the list of chats", `location.pathname === "/assistant" && document.querySelectorAll(".chats__link").length === 1`)
+	tb.want("a plain link there", jsNavChat+`.getAttribute("role") === null`)
+
+	// With a modifier it stays a link, as it is beside the rail.
+	tb.open("/recipes/leek-soup")
+	const left = `(() => {
+		let left;
+		addEventListener("click", (e) => { left = !e.defaultPrevented; e.preventDefault(); }, { once: true });
+		` + jsNavChat + `.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, KEY: true }));
+		return left;
+	})()`
+	for _, key := range []string{"ctrlKey", "metaKey", "shiftKey"} {
+		tb.want("a link with "+key, strings.Replace(left, "KEY", key, 1)+` && !(`+jsPanel+`)`)
+	}
+	tb.width(850, 812)
+	tb.want("a plain link in the rail", jsNavChat+`.getAttribute("role") === null && `+strings.Replace(left, "KEY", "bubbles", 1))
+
+	// Cook mode has no bar: the button is in its header.
+	for _, w := range []int{375, 850} {
+		tb.width(w, 812)
+		tb.open("/recipes/leek-soup/cook")
+		tb.tap(`document.querySelector(".cook__head #assistant-open")`)
+		tb.want("the panel in cook mode", jsPanel+` && `+jsChips+` === "@Leek soup"`)
+		tb.want("timers announced", `document.querySelector("[data-cook-announce]").closest("[inert]") === null`)
+		tb.want("the step out of reach on phones only", fmt.Sprintf(`document.querySelector(".cook__step").inert === %v`, w < 768))
+		tb.open("/recipes/leek-soup") // not a reload, which keeps it on phones
+		tb.open("/recipes/leek-soup/cook")
+		tb.want("closed at the start", `!(`+jsPanel+`)`)
+	}
+
+	// Without JavaScript.
+	tb.width(375, 812)
+	tb.must(c.send("Emulation.setScriptExecutionDisabled", map[string]any{"value": true}, tb.session, nil))
+	tb.must(c.send("Page.navigate", map[string]any{"url": tb.st.URL + "/recipes/leek-soup"}, tb.session, nil))
+	tb.want("the page without scripts", `document.readyState === "complete" && location.pathname === "/recipes/leek-soup" && window.mise === undefined`)
+	tb.tap(jsNavChat)
+	tb.want("the Chat page", `location.pathname === "/assistant" && document.querySelector(".chats") !== null`)
+}
+
+// Nothing that floats at the bottom covers another such thing, or the end
+// of the page.
+func TestBrowserFloating(t *testing.T) {
+	c := startChrome(t)
+	_, _, anna, tb := assistantSite(t, c)
+	form := soup("Leek soup")
+	for i := range 12 {
+		form.Add("step", fmt.Sprintf("Stir %d times.", i+2))
+		form.Add("step_timer", "")
+	}
+	createRecipe(t, anna, form)
+	list := "/groceries/lists/" + firstList(t, anna)
+	for _, name := range strings.Fields("milk eggs bread butter rice pasta salt pepper apples pears leeks onions garlic cream cheese beans") {
+		anna.post(list+"/entries", map[string][]string{"text": {name}}).expect(t, "add", 303)
+	}
+	for _, w := range []int{375, 768, 850, 1280} {
+		tb.width(w, 812)
+		for path, last := range map[string]string{
+			"/recipes/leek-soup": `document.querySelector(".recipe-cta").previousElementSibling`,
+			list:                 `[...document.querySelectorAll("[data-entry]")].at(-1)`,
+			"/plan":              `document.querySelector(".plan")`,
+		} {
+			tb.open(path)
+			for _, at := range []string{"top", "end"} {
+				if at == "end" {
+					tb.do(`scrollTo(0, document.documentElement.scrollHeight)`)
+				}
+				if got := tb.str(jsMeets); got != "" {
+					t.Errorf("%s at %d px, %s: %s", path, w, at, got)
+				}
+			}
+			covered := tb.str(`(() => {
+				const end = ` + last + `.getBoundingClientRect();
+				return [...document.querySelectorAll(".nav, .add-bar, .recipe-cta .btn, .assistant__open")]
+					.filter((el) => { const r = el.getBoundingClientRect(); return r.height > 0 && r.left < end.right - 1 && r.right > end.left + 1 && r.top < end.bottom - 1 && r.bottom > end.top + 1; })
+					.map((el) => el.className).join(", ");
+			})()`)
+			if covered != "" {
+				t.Errorf("%s at %d px: the end is under %s", path, w, covered)
+			}
+		}
+	}
+}
+
 // Older messages come in above without moving what is on screen, and stay
 // when the conversation goes on.
 func TestBrowserChatOlder(t *testing.T) {

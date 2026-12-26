@@ -79,7 +79,7 @@ var (
 	errClosed  = errors.New("assistant: shutting down")
 )
 
-// FieldErrors maps form field names ("text", "refs") to what is wrong with
+// FieldErrors maps form field names ("text", "refs", "photos") to what is wrong with
 // them.
 type FieldErrors map[string]i18n.Key
 
@@ -107,6 +107,8 @@ const (
 	RefMeal   RefKind = "meal"
 	RefEntry  RefKind = "entry"
 	RefImport RefKind = "import"
+	// RefInstructions are the member's own; there is one of them, without id.
+	RefInstructions RefKind = "instructions"
 )
 
 // Plan periods: the IDs of a RefPlan.
@@ -214,6 +216,7 @@ type Turn struct {
 	Conversation uuid.UUID
 	Text         string
 	Refs         []Ref
+	Attachments  []Attachment
 	Status       Status
 	// Reply is the answer so far, in the small Markdown the system prompt
 	// asks for. It is the model's text: never render it as HTML.
@@ -249,9 +252,12 @@ type SendInput struct {
 	Conversation uuid.UUID
 	// New lets the message start Conversation, whose id the client made.
 	// Without it a conversation that was deleted stays deleted.
-	New  bool
+	New bool
+	// Text may be empty when there are Attachments.
 	Text string
 	Refs []Ref
+	// Attachments are photos from Attach that were not sent yet.
+	Attachments []uuid.UUID
 }
 
 // ToolDef is a tool the model can use.
@@ -291,11 +297,12 @@ type Toolbox interface {
 	// IsError; an error ends the run.
 	Call(ctx context.Context, name string, in json.RawMessage) (ToolOutput, error)
 	// NeedsConfirm reports whether the member must confirm the call.
-	// userTexts are the messages they wrote themselves.
+	// userTexts are the messages they wrote themselves, the one being
+	// answered first.
 	NeedsConfirm(ctx context.Context, name string, in json.RawMessage, userTexts []string) bool
 	// Preview checks a call and describes it without running it. The model
 	// reads its error, unless ctx has ended.
-	Preview(ctx context.Context, name string, in json.RawMessage) (Action, error)
+	Preview(ctx context.Context, name string, in json.RawMessage, userTexts []string) (Action, error)
 	// Check reports whether a confirmed action would still do what the
 	// member was shown: ErrStale when its guard no longer holds; the member
 	// reads the text of any other error.
@@ -398,13 +405,23 @@ func (in *SendInput) clean() error {
 	// Postgres stores no NUL characters.
 	in.Text = strings.TrimSpace(strings.ReplaceAll(strings.ToValidUTF8(in.Text, "\uFFFD"), "\x00", ""))
 	switch {
-	case in.Text == "":
+	case in.Text == "" && len(in.Attachments) == 0:
 		errs["text"] = "form.error.required"
 	case utf8.RuneCountInString(in.Text) > MaxText:
 		errs["text"] = "form.error.tooLong"
 	}
 	if len(in.Refs) > MaxRefs {
 		errs["refs"] = "form.error.tooMany"
+	}
+	var once []uuid.UUID
+	for _, id := range in.Attachments {
+		if !slices.Contains(once, id) {
+			once = append(once, id)
+		}
+	}
+	in.Attachments = once
+	if len(in.Attachments) > MaxAttachments {
+		errs["photos"] = "assistant.photo.tooMany"
 	}
 	if in.ID == uuid.Nil {
 		in.ID = store.NewID()
@@ -485,8 +502,15 @@ func (s *Service) start(ctx, runCtx context.Context, r *run, m ai.Model, in Send
 	if err != nil {
 		return Turn{}, err
 	}
+	attached, err := s.Unsent(ctx, r.sc, r.key.user, in.Attachments)
+	if err != nil {
+		return Turn{}, err
+	}
+	if len(attached) < len(in.Attachments) {
+		return Turn{}, errAttachmentGone
+	}
 	s.mu.Lock()
-	r.turn.Refs = known
+	r.turn.Refs, r.turn.Attachments = known, attached
 	for _, ref := range in.Refs {
 		if !slices.ContainsFunc(known, func(k Ref) bool { return k.Kind == ref.Kind && k.ID == ref.ID }) {
 			r.turn.Steps = append(r.turn.Steps, Step{Tool: StepRef, Label: truncate(ref.Label, maxLabel), State: ai.StepFailed})

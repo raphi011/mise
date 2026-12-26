@@ -71,6 +71,11 @@ const (
 	changePlanned     = "planned" // the days a recipe being deleted is planned for
 	changeList        = "list"    // the list of an entry being removed or moved
 	changeEntries     = "entries" // the entries being removed
+	// changeInstructions are the lines of the member's instructions that change.
+	changeInstructions = "instructions"
+	// changePrivate is not a change but why a call waits: After are its
+	// texts that repeat the member's instructions.
+	changePrivate = "private"
 )
 
 func (s *Server) newAssistant() *assistant.Service {
@@ -154,6 +159,11 @@ type toolbox struct {
 	webSearches int
 	// photoSearches counts those for photos.
 	photoSearches int
+	// remembering is set once a change of the member's instructions was
+	// proposed.
+	remembering bool
+	// private are the member's instructions, as the model got them.
+	private string
 	// checked is when the recipes of checked update_recipe actions were
 	// last changed.
 	checked map[string]time.Time
@@ -170,13 +180,19 @@ func (s *Server) openToolbox(ctx context.Context) (*toolbox, error) {
 	// A signed-in member may do what a write token of theirs may.
 	id.APIScope = auth.ScopeWrite
 	b := &toolbox{s: s, readOnly: map[string]bool{}, checked: map[string]time.Time{}}
+	sc, err := s.db.Scope(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if b.private, err = s.assistant.Instructions(ctx, sc, id.UserID); err != nil {
+		return nil, err
+	}
 	srv := s.mcpServer(&id, i18n.Locale(ctx), s.mcpSchemas)
 	srv.AddReceivingMiddleware(b.cancelWithCall)
 
 	// The session outlives a canceled run by the call it waits for.
 	ctx = context.WithoutCancel(ctx)
 	clientEnd, serverEnd := mcp.NewInMemoryTransports()
-	var err error
 	if b.server, err = srv.Connect(ctx, serverEnd, nil); err != nil {
 		return nil, fmt.Errorf("web: assistant tools: %w", err)
 	}
@@ -214,7 +230,7 @@ func (s *Server) openToolbox(ctx context.Context) (*toolbox, error) {
 		})
 	}
 	b.readOnly[toolSearchPhotos] = true
-	b.tools = append(b.tools, photoSearchTool)
+	b.tools = append(b.tools, photoSearchTool, instructionsTool)
 	return b, nil
 }
 
@@ -290,6 +306,9 @@ func (b *toolbox) Label(tool string, in json.RawMessage) string {
 func (b *toolbox) Call(ctx context.Context, name string, in json.RawMessage) (assistant.ToolOutput, error) {
 	if name == toolSearchPhotos {
 		return b.searchPhotos(ctx, in)
+	}
+	if name == toolInstructions {
+		return assistant.ToolOutput{Content: "Not done: the member has to confirm this.", IsError: true}, nil
 	}
 	if name == toolSearchWeb {
 		if b.webSearches >= maxWebSearches {
@@ -432,6 +451,8 @@ func joinWords(words ...string) string {
 func (b *toolbox) NeedsConfirm(ctx context.Context, name string, in json.RawMessage, userTexts []string) bool {
 	i := slices.IndexFunc(b.tools, func(t assistant.ToolDef) bool { return t.Name == name })
 	switch {
+	case len(b.repeatsPrivate(name, in, userTexts)) > 0:
+		return true
 	case name == "update_entry":
 		return b.entryNeedsConfirm(ctx, in) || len(untypedURLs(in, userTexts)) > 0
 	case i < 0 || b.tools[i].Destructive:
@@ -589,10 +610,24 @@ func urlKey(raw string) (string, bool) {
 
 // ---- Previews ----
 
-func (b *toolbox) Preview(ctx context.Context, name string, in json.RawMessage) (assistant.Action, error) {
+func (b *toolbox) Preview(ctx context.Context, name string, in json.RawMessage, userTexts []string) (assistant.Action, error) {
+	private := b.repeatsPrivate(name, in, userTexts)
+	if len(private) > 0 && (name == toolSearchWeb || name == toolSearchPhotos) {
+		// Confirmed later, the search would have nobody to read its results.
+		return assistant.Action{}, toolMessage("Not searched: the words repeat the member's private instructions, and they would go to other websites. " +
+			"Search for a dish or ingredients only, or ask the member to write the words themselves.")
+	}
+	if name == toolInstructions && b.remembering {
+		// Both would be made from the same text, so the second would fail.
+		return assistant.Action{}, toolMessage("Not proposed: only one change of the instructions is possible per answer. Tell the member what is left for the next message.")
+	}
 	a, err := b.preview(ctx, name, in)
 	if err != nil {
 		return a, b.s.toolErr(ctx, name, err)
+	}
+	b.remembering = b.remembering || name == toolInstructions
+	if len(private) > 0 {
+		a.Changes = append(a.Changes, assistant.Change{Field: changePrivate, After: strings.Join(private, "\n")})
 	}
 	return a, nil
 }
@@ -660,6 +695,8 @@ func (b *toolbox) preview(ctx context.Context, name string, in json.RawMessage) 
 		}, nil
 	case "update_entry":
 		return s.previewUpdateEntry(ctx, sc, in)
+	case toolInstructions:
+		return s.previewInstructions(ctx, sc, in)
 	case "clear_cart", "delete_shopping_list":
 		var v mcpClearCartIn
 		if err := decodeInput(in, &v); err != nil {
@@ -1042,6 +1079,9 @@ func (b *toolbox) Check(ctx context.Context, a assistant.Action) error {
 		return nil // what was shown is the input alone
 	}
 	in := a.Input
+	if a.Tool == toolInstructions {
+		return nil // applyInstructions compares
+	}
 	if a.Tool == toolUpdateRecipe {
 		id, err := recipeID(in)
 		if err != nil {
@@ -1103,6 +1143,13 @@ func withUpdatedAt(in json.RawMessage, at time.Time) (json.RawMessage, error) {
 
 func (b *toolbox) Apply(ctx context.Context, a assistant.Action) error {
 	in := a.Input
+	if a.Tool == toolInstructions {
+		err := b.s.applyInstructions(ctx, a)
+		if err != nil && !errors.Is(err, assistant.ErrStale) {
+			err = b.actionErr(ctx, a.Tool, err)
+		}
+		return err
+	}
 	if a.Tool == toolUpdateRecipe {
 		id, err := recipeID(in)
 		if err != nil {

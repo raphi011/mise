@@ -23,10 +23,13 @@ templ CookPage(p Page, v CookView) {
 					@iconClose()
 				</a>
 				<h1 class="cook__name">{ v.Name }</h1>
-				<span class="cook__awake" data-wake hidden>
+				<span class="cook__awake" data-wake title={ i18n.T(ctx, "cook.awake") } hidden>
 					@iconSun()
-					{ i18n.T(ctx, "cook.awake") }
+					<span class="cook__awake-text">{ i18n.T(ctx, "cook.awake") }</span>
 				</span>
+				if p.Assistant != nil {
+					@assistantOpener("cook__assistant", p.Assistant.Current)
+				}
 			</header>
 			@cookBack(v.ID)
 			if len(v.Ingredients) > 0 {
@@ -122,6 +125,9 @@ templ CookPage(p Page, v CookView) {
 			}
 			<div class="visually-hidden" role="alert" data-cook-announce></div>
 		</div>
+		if p.Assistant != nil {
+			@AssistantDock(*p.Assistant)
+		}
 	}
 }
 

@@ -112,7 +112,7 @@ func (b *box) NeedsConfirm(_ context.Context, name string, _ json.RawMessage, _ 
 	return name == "drop" || name == "patch"
 }
 
-func (b *box) Preview(_ context.Context, _ string, in json.RawMessage) (Action, error) {
+func (b *box) Preview(_ context.Context, _ string, in json.RawMessage, _ []string) (Action, error) {
 	var v struct{ ID, Guard string }
 	if err := json.Unmarshal(in, &v); err != nil {
 		return Action{}, err

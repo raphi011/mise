@@ -20,7 +20,11 @@ type AISettingsView struct {
 	// search's key.
 	HasPixabayKey        bool
 	PixabayKeyUnreadable bool
-	Notice        string
+	// Assistant is set while the assistant is on; its instructions can then
+	// be changed. PromptCustom tells whether they were.
+	Assistant    bool
+	PromptCustom bool
+	Notice       string
 	// Status labels the connection (off, not tested, connected, failed);
 	// StatusClass styles it. TestError is a failed test's message.
 	Status      i18n.Key
@@ -37,6 +41,24 @@ templ AISettings(p Page, v AISettingsView) {
 				@toolSwitch(v.Form, "enabled", "ai.settings.enabled", "ai.settings.enabledNote")
 				@toolSwitch(v.Form, "allow_assistant", "ai.settings.assistant", "ai.settings.assistantNote")
 			</div>
+			if v.Assistant {
+				<div class="list">
+					<a class="list__link" href={ templ.SafeURL(AssistantPromptPath) }>
+						<span class="list__text">
+							<span>{ i18n.T(ctx, "ai.prompt.title") }</span>
+							<span class="muted">{ i18n.T(ctx, "ai.prompt.note") }</span>
+						</span>
+						<span class="role-label">
+							if v.PromptCustom {
+								{ i18n.T(ctx, "ai.prompt.custom") }
+							} else {
+								{ i18n.T(ctx, "ai.prompt.default") }
+							}
+						</span>
+						@chevron()
+					</a>
+				</div>
+			}
 			<section class="stack" aria-labelledby="ai-connection-title">
 				<div class="settings-section__head">
 					<h2 class="section-title" id="ai-connection-title">{ i18n.T(ctx, "ai.settings.connection") }</h2>

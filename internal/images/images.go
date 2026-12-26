@@ -94,69 +94,112 @@ func (s *Store) path(hh uuid.UUID, hash string, size Size) string {
 // returns the content hash of the upload, which recipes reference. Saving
 // the same file twice stores it once.
 func (s *Store) Save(ctx context.Context, hh uuid.UUID, r io.Reader) (string, error) {
-	data, err := io.ReadAll(io.LimitReader(r, MaxUploadBytes+1))
+	data, err := readUpload(r)
 	if err != nil {
 		return "", err
-	}
-	if len(data) > MaxUploadBytes {
-		return "", ErrTooLarge
 	}
 	sum := sha256.Sum256(data)
 	hash := hex.EncodeToString(sum[:])
 	if stored, err := s.touch(hh, hash); err != nil || stored {
 		return hash, err
 	}
-
-	switch {
-	case isHEIF(data):
-		return "", ErrHEIC
-	case !isJPEG(data) && !isPNG(data) && !isWebP(data):
-		return "", ErrUnsupported
+	if err := check(data); err != nil {
+		return "", err
 	}
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil {
-		return "", ErrUnsupported
-	}
-	px := int64(cfg.Width) * int64(cfg.Height)
-	if cfg.Width <= 0 || cfg.Height <= 0 || px > MaxPixels {
-		return "", ErrTooManyPx
-	}
-	need, err := decodeBytes(data, cfg)
+	release, err := s.slot(ctx)
 	if err != nil {
 		return "", err
 	}
-	if need > maxDecodeBytes {
-		return "", ErrTooManyPx
-	}
-
-	select {
-	case s.sem <- struct{}{}:
-	case <-ctx.Done():
-		return "", ctx.Err()
-	}
-	defer func() { <-s.sem }()
-	if s.decoding != nil {
-		s.decoding()
-	}
+	defer release()
 	if err := s.store(hh, hash, data); err != nil {
 		return "", err
 	}
 	return hash, nil
 }
 
-// store decodes data and writes both sizes. The decoded pixels are locals
-// of this call, so nothing holds them once it returns and the slot is free.
-func (s *Store) store(hh uuid.UUID, hash string, data []byte) error {
+func readUpload(r io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, MaxUploadBytes+1))
+	if err == nil && len(data) > MaxUploadBytes {
+		err = ErrTooLarge
+	}
+	return data, err
+}
+
+// check refuses what is not an image mise takes, or takes too much to
+// decode.
+func check(data []byte) error {
+	switch {
+	case isHEIF(data):
+		return ErrHEIC
+	case !isJPEG(data) && !isPNG(data) && !isWebP(data):
+		return ErrUnsupported
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return ErrUnsupported
+	}
+	px := int64(cfg.Width) * int64(cfg.Height)
+	if cfg.Width <= 0 || cfg.Height <= 0 || px > MaxPixels {
+		return ErrTooManyPx
+	}
+	need, err := decodeBytes(data, cfg)
+	if err != nil {
+		return err
+	}
+	if need > maxDecodeBytes {
+		return ErrTooManyPx
+	}
+	return nil
+}
+
+// slot waits for a decode slot; release gives it back.
+func (s *Store) slot(ctx context.Context) (release func(), err error) {
+	select {
+	case s.sem <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if s.decoding != nil {
+		s.decoding()
+	}
+	return func() { <-s.sem }, nil
+}
+
+// upright returns data's image the right way up, its long edge at most edge. Only the
+// scaled pixels are held once it returns.
+func upright(data []byte, edge int) (image.Image, error) {
 	orient := 1
 	if isJPEG(data) {
 		orient = exifOrientation(data)
 	}
 	src, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return ErrUnsupported
+		return nil, ErrUnsupported
 	}
 	// src is dead after this line, so a GC during the encodes can free it.
-	full := orientImage(resize(src, FullEdge), orient)
+	return orientImage(onWhite(resize(src, edge)), orient), nil
+}
+
+// onWhite puts what is transparent in img on white. JPEG would make it
+// black.
+func onWhite(img image.Image) image.Image {
+	if o, ok := img.(interface{ Opaque() bool }); ok && o.Opaque() {
+		return img
+	}
+	b := img.Bounds()
+	dst := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+	draw.Draw(dst, dst.Bounds(), image.White, image.Point{}, draw.Src)
+	draw.Draw(dst, dst.Bounds(), img, b.Min, draw.Over)
+	return dst
+}
+
+// store decodes data and writes both sizes. The decoded pixels are locals
+// of this call, so nothing holds them once it returns and the slot is free.
+func (s *Store) store(hh uuid.UUID, hash string, data []byte) error {
+	full, err := upright(data, FullEdge)
+	if err != nil {
+		return err
+	}
 
 	if err := os.MkdirAll(s.householdDir(hh), 0o750); err != nil {
 		return err

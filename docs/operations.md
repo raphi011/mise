@@ -409,10 +409,11 @@ asks for them again.
 ## AI assistant
 
 With a model connected, an admin can also turn on the chat assistant under
-Settings › AI. It is off by default. Every member then gets a button at the
-bottom right of every page except cook mode and Chat (without JavaScript it
-opens the latest chat), and a Chat entry in the navigation with all their
-chats: open one to go on with it, start another, or delete one. The
+Settings › AI. It is off by default. Every member then gets a Chat entry in the
+navigation with all their chats: open one to go on with it, start another,
+or delete one. To chat next to the page they are on, they tap that entry on
+phones, the button at the bottom right on wider screens, and the one at the
+top in cook mode. Without JavaScript these lead to the Chat page. The
 assistant answers one message per member at a time, and sees only the chat
 that message is in. Messages refer to the open recipe or list, and to anything picked with `@`.
 
@@ -422,9 +423,42 @@ that message is in. Messages refer to the open recipe or list, and to anything p
   something, replaces a recipe, changes a list item for every recipe, or
   opens a web address the member did not write, it shows the change with
   Confirm and Dismiss.
-- **What the model provider gets:** the message, the chat so far,
-  and what it refers to or the assistant looks up: recipes, the plan, lists.
-  With a local Ollama that stays on your network.
+- **What the model provider gets:** with every message, the household's and
+  the member's instructions, the message and the chat so far; the photos in
+  it; and what it refers to or the assistant looks up: recipes, the plan,
+  lists, and what was cooked, by whom and when. With a local Ollama that
+  stays on your network.
+- **How it works, for everyone:** Settings › AI › Assistant's instructions
+  holds the part of the system prompt that sets its role, tone and way of
+  working. Admins can rewrite it and go back to the default. Households that
+  never changed it get the default of each new version. mise always adds its
+  own rules after it (how the tools work, what an answer may look like, what
+  to trust); the page shows them. No prompt can turn off confirmations or
+  reach another household: the server decides those.
+- **What each member wants it to keep in mind:** allergies, tastes, a kitchen
+  without an oven. Everyone writes their own under Settings › Account &
+  security or from the Chat page, and the assistant proposes to add what they
+  tell it in a chat, which they confirm. mise doesn't show it to
+  other members or admins. The assistant can still repeat or paraphrase it in
+  what it writes, such as recipes and lists, and an admin controls the
+  household's prompt. Before it copies an allergy or illness from it, or
+  several words in a row, mise asks the member; names of food in ingredients
+  and list items don't count, and a paraphrase is not noticed. It goes to the model provider with each of the member's
+  messages, and into backups like everything else. The assistant can miss an
+  allergen, so check the labels.
+- **New recipes from the web:** it searches the sites that are turned on under
+  Settings › Recipe sites, your own additions included, and no others.
+- **Photos in messages:** up to four per message, taken with the phone,
+  picked or pasted. mise scales them down to 1568 pixels, removes their
+  metadata (place and camera) and keeps them in the database, not with the
+  recipe photos. Only the member who sent them can see them, and they are
+  deleted with the chat; ones that were never sent go after a day. Until then
+  they make the database and each of its backups bigger, usually by a few
+  hundred kilobytes a photo. The model
+  gets the photos of a message again for the next few messages, at most four
+  at a time. It needs to read images: if it can't, the chat says so and goes
+  on without them. Some servers drop images without an error, and the
+  model then answers as if there were none.
 - **Photos for recipes:** asked for one, it searches Wikimedia Commons and,
   with a key, Pixabay, and shows what it finds. The member taps the photo to
   use; the model does not see them. mise stores the photo itself, with its
@@ -437,11 +471,12 @@ that message is in. Messages refer to the open recipe or list, and to anything p
 - **What mise keeps:** each member's chats, visible to them only, until they
   delete them. Turning the assistant off hides them and keeps them; they are
   back when it is on again. Until then members can still delete them, from
-  Settings › Account & security. The chats of a member who was removed from the
-  household are deleted after 30 days, unless they were added again. Chats
+  Settings › Account & security. The same goes for a member's instructions.
+  The chats and instructions of a member who was removed from the household
+  are deleted after 30 days, unless they were added again. Chats
   are part of backups, so a deleted one stays in the backups made before.
-- **Model:** it must support tool calls and streaming, and needs room for
-  long inputs. Ollama's default context can be too small; raise
+- **Model:** it must support tool calls and streaming, images for photos in
+  messages, and needs room for long inputs. Ollama's default context can be too small; raise
   `OLLAMA_CONTEXT_LENGTH`.
 - **Proxy:** replies arrive over the live updates stream, which must not be
   buffered.

@@ -23,6 +23,13 @@ func TestIsolation(t *testing.T) {
 		e.onCall = findsPhotos
 		found := e.sendTo(t, turn.Conversation, false, "a photo")
 		found = e.wait(t, found.ID)
+		if err := e.s.SaveInstructions(ctx, e.sc, e.hh.Admin, "No nuts."); err != nil {
+			t.Fatal(err)
+		}
+		sent, waiting := e.attach(t, "sent"), e.attach(t, "waiting")
+		e.model.script = append(e.model.script[:4:4], says("Nice."), e.model.script[4])
+		pictured := e.sendPhotos(t, "look", sent)
+		e.wait(t, pictured.ID)
 		for _, c := range []struct {
 			name string
 			sc   store.Scoped
@@ -40,6 +47,18 @@ func TestIsolation(t *testing.T) {
 				}
 				if list, _, err := e.s.Conversations(ctx, c.sc, c.user, 10); err != nil || len(list) != 0 {
 					t.Errorf("Conversations: %+v, %v", list, err)
+				}
+				if text, err := e.s.Instructions(ctx, c.sc, c.user); err != nil || text != "" {
+					t.Errorf("Instructions: %q, %v", text, err)
+				}
+				if err := e.s.SaveInstructions(ctx, c.sc, c.user, "Nuts!"); (err == nil) == (c.name == "user in another household") {
+					t.Errorf("SaveInstructions: %v", err) // no membership, so no row
+				}
+				if err := e.s.SaveInstructions(ctx, c.sc, c.user, ""); err != nil {
+					t.Errorf("SaveInstructions, empty: %v", err)
+				}
+				if text, err := e.s.Instructions(ctx, e.sc, e.hh.Admin); err != nil || text != "No nuts." {
+					t.Errorf("the member's own instructions: %q, %v", text, err)
 				}
 				if _, err := e.s.Latest(ctx, c.sc, c.user); !errors.Is(err, ErrNoConversation) {
 					t.Errorf("Latest: %v", err)
@@ -79,6 +98,23 @@ func TestIsolation(t *testing.T) {
 				if got, err := e.s.saveOutcomes(ctx, c.sc, c.user, Turn{ID: turn.ID}, []Action{{ID: turn.Actions[0].ID, State: ActionDone}}); err != nil || len(got.Actions) != 0 {
 					t.Errorf("saveOutcomes: %+v, %v", got, err)
 				}
+				for _, id := range []uuid.UUID{sent, waiting} {
+					for _, thumb := range []bool{false, true} {
+						if data, err := e.s.AttachmentData(ctx, c.sc, c.user, id, thumb); !errors.Is(err, ErrNotFound) {
+							t.Errorf("AttachmentData: %q, %v", data, err)
+						}
+					}
+					if err := e.s.Detach(ctx, c.sc, c.user, id); !errors.Is(err, ErrNotFound) {
+						t.Errorf("Detach: %v", err)
+					}
+					if got, err := e.s.Unsent(ctx, c.sc, c.user, []uuid.UUID{id}); err != nil || len(got) != 0 {
+						t.Errorf("Unsent: %+v, %v", got, err)
+					}
+					var fe FieldErrors
+					if _, err := e.s.Send(ctx, c.sc, c.user, SendInput{ID: store.NewID(), Text: "mine", Attachments: []uuid.UUID{id}}); !errors.As(err, &fe) {
+						t.Errorf("Send with a foreign photo: %v", err)
+					}
+				}
 				if err := e.s.save(ctx, c.sc, c.user, Turn{ID: turn.ID, Status: StatusDone}); err != nil {
 					t.Error(err)
 				}
@@ -87,6 +123,12 @@ func TestIsolation(t *testing.T) {
 		got, err := e.s.turn(ctx, e.sc, e.hh.Admin, turn.ID)
 		if err != nil || got.Reply != "Confirm." || !got.Pending() {
 			t.Errorf("turn changed: %+v, %v", got, err)
+		}
+		if got, err := e.s.turn(ctx, e.sc, e.hh.Admin, pictured.ID); err != nil || len(got.Attachments) != 1 {
+			t.Errorf("photo changed: %+v, %v", got, err)
+		}
+		if got, err := e.s.Unsent(ctx, e.sc, e.hh.Admin, []uuid.UUID{waiting}); err != nil || len(got) != 1 {
+			t.Errorf("waiting photo changed: %+v, %v", got, err)
 		}
 		e.send(t, "more")
 		<-started

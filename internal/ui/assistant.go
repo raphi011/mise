@@ -40,6 +40,10 @@ type AssistantWidget struct {
 	// Current is what the page shows, which messages refer to unless the
 	// member removes it.
 	Current *RefView
+	// Sites is set when the household searches recipe sites.
+	Sites bool
+	// InHeader is set when the page has the button in its own header.
+	InHeader bool
 	// OnPage is set on the assistant's own page, which has no widget.
 	OnPage bool
 }
@@ -150,6 +154,8 @@ type AssistantPageView struct {
 	Form      Form
 	// Current is the reference the page was opened with.
 	Current *RefView
+	// Sites is set when the household searches recipe sites.
+	Sites bool
 	// Waiting is set while an answer comes in and the page reloads itself
 	// without JavaScript. Refused is set when the page answers a message
 	// that was not taken.
@@ -157,6 +163,8 @@ type AssistantPageView struct {
 	Refused bool
 	// Refs are the references to offer as checked boxes.
 	Refs []RefView
+	// Photos are those of a message that was not taken, as checked boxes.
+	Photos []SentPhoto
 }
 
 // assistantPost sends a message. A lost answer is asked for again for some
@@ -176,11 +184,13 @@ type AssistantLogView struct {
 
 // AssistantTurnView is one message and its answer.
 type AssistantTurnView struct {
-	ID      string
-	Text    string
-	Refs    []RefView
-	Running bool
-	Reply   []ReplyBlock
+	ID   string
+	Text string
+	Refs []RefView
+	// SentPhotos are the photos in the message; Photos below were found.
+	SentPhotos []SentPhoto
+	Running    bool
+	Reply      []ReplyBlock
 	// Steps are what the assistant did; Lookups what it only read, listed
 	// apart once the turn is over.
 	Steps   []AssistantStep
@@ -195,6 +205,22 @@ type AssistantTurnView struct {
 	Stopped bool
 	Failure *AssistantFailure
 }
+
+// SentPhoto is a photo in a message of the member. Width and Height are
+// those of its full size.
+type SentPhoto struct {
+	ID            string
+	Width, Height int
+}
+
+// Sizes of a SentPhoto.
+const (
+	PhotoFull  = "full"
+	PhotoThumb = "thumb"
+)
+
+// Src is the photo's address in a size, for its member only.
+func (p SentPhoto) Src(size string) string { return AssistantPath + "/photos/" + p.ID + "/" + size }
 
 // AssistantFailure is why an answer broke off, worded for the viewer.
 type AssistantFailure struct {
@@ -273,15 +299,18 @@ type AssistantChange struct {
 	After  []string
 	// Address is set for web addresses, which always show in full.
 	Address bool
+	// Whole changes are shown in full, however long.
+	Whole bool
 }
 
 // changeLines is how many lines of a change show before the rest folds.
 const changeLines = 6
 
 // foldedLines splits lines into those shown and those folded away. A web
-// address is never folded: seeing it is the point of confirming.
+// address is never folded, nor is a Whole change: seeing it is the point of
+// confirming.
 func (c AssistantChange) foldedLines(lines []string) (shown, folded []string) {
-	if c.Address || len(lines) <= changeLines+1 ||
+	if c.Address || c.Whole || len(lines) <= changeLines+1 ||
 		slices.ContainsFunc(lines[changeLines:], func(l string) bool { return strings.Contains(l, "://") }) {
 		return lines, nil
 	}
@@ -453,6 +482,8 @@ func RefHref(kind, id string) string {
 		return ImportHref(id)
 	case RefKindPlan, "meal":
 		return "/plan"
+	case "instructions":
+		return InstructionsPath
 	}
 	return ""
 }

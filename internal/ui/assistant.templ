@@ -27,6 +27,11 @@ func assistantTexts(t func(i18n.Key) string) templ.Attributes {
 		"data-none-text":    t("assistant.refs.none"),
 		"data-remove-text":  t("assistant.refs.remove"),
 		"data-new-text":     t("assistant.newAnswer"),
+		"data-many-text":    t("assistant.photo.tooMany"),
+		"data-upload-text":  t("assistant.photo.uploading"),
+		"data-uploaded-text": t("assistant.photo.uploaded"),
+		"data-remove-photo-text": t("assistant.photo.remove"),
+		"data-lost-text":    t("assistant.photo.failed"),
 	}
 }
 
@@ -37,8 +42,26 @@ func currentAttrs(ref *RefView) templ.Attributes {
 	return templ.Attributes{"data-current": ref.Value()}
 }
 
-// AssistantDock is the floating button and the panel it opens. The button
-// is a link to the assistant's page; assistant.js opens the panel instead.
+// assistantOpener is a page's own button for the panel: a link to the chat's
+// page, where assistant.js opens the panel instead.
+templ assistantOpener(class string, ref *RefView) {
+	<a class={ class } id="assistant-open" href={ templ.SafeURL(AssistantHref(ref)) } title={ i18n.T(ctx, "assistant.open") }>
+		@iconSparkle(24)
+		<span class="visually-hidden">{ i18n.T(ctx, "assistant.open") }</span>
+		@assistantState()
+	</a>
+}
+
+// assistantState marks the link around it as one that opens the panel. In it
+// assistant.js shows that an answer is on its way or came in, with words for
+// screen readers.
+templ assistantState() {
+	{ " " }
+	<span class="assistant-state" data-assistant-state><span class="visually-hidden"></span></span>
+}
+
+// AssistantDock is the panel and the floating button that opens it. While
+// the bottom bar shows, its Chat entry takes the button's place.
 // The panel's log is empty: pages are kept on devices, chats are not.
 templ AssistantDock(w AssistantWidget) {
 	<aside
@@ -49,15 +72,15 @@ templ AssistantDock(w AssistantWidget) {
 		{ currentAttrs(w.Current)... }
 		{ assistantTexts(func(k i18n.Key) string { return i18n.T(ctx, k) })... }
 	>
-		<a class="assistant__open" id="assistant-open" href={ templ.SafeURL(AssistantHref(w.Current)) } aria-label={ i18n.T(ctx, "assistant.open") } title={ i18n.T(ctx, "assistant.open") }>
-			@iconSparkle(24)
-			<span class="assistant__dot" aria-hidden="true"></span>
-		</a>
+		if !w.InHeader {
+			@assistantOpener("assistant__open", w.Current)
+		}
 		<section class="assistant__panel" id="assistant-panel" role="dialog" aria-labelledby="assistant-title" hidden>
 			<header class="assistant__head">
 				<h2 class="assistant__title" id="assistant-title">{ i18n.T(ctx, "assistant.title") }</h2>
 				<button type="button" class="btn btn--ghost btn--small assistant__new" data-assistant-new>{ i18n.T(ctx, "assistant.new") }</button>
-				<a class="icon-btn" href={ templ.SafeURL(ChatCurrentPath) } data-assistant-full aria-label={ i18n.T(ctx, "chat.full") } title={ i18n.T(ctx, "chat.full") }>
+				<a class="btn btn--ghost btn--small assistant__all" href={ templ.SafeURL(AssistantPath) }>{ i18n.T(ctx, "chat.all") }</a>
+				<a class="icon-btn assistant__full" href={ templ.SafeURL(ChatCurrentPath) } data-assistant-full aria-label={ i18n.T(ctx, "chat.full") } title={ i18n.T(ctx, "chat.full") }>
 					@iconExpand()
 				</a>
 				<button type="button" class="icon-btn" data-assistant-close aria-label={ i18n.T(ctx, "assistant.close") }>
@@ -65,7 +88,7 @@ templ AssistantDock(w AssistantWidget) {
 				</button>
 			</header>
 			<div class="assistant__scroll" data-assistant-scroll tabindex="0" role="region" aria-label={ i18n.T(ctx, "assistant.log") }>
-				@assistantEmpty(w.Current != nil && w.Current.Kind == RefKindRecipe)
+				@assistantEmpty(w.Current != nil && w.Current.Kind == RefKindRecipe, w.Sites)
 				@AssistantMore(ChatMoreView{})
 				@AssistantOlder()
 				<div id="assistant-log" class="assistant__log" role="log" aria-live="off" data-loading></div>
@@ -76,8 +99,9 @@ templ AssistantDock(w AssistantWidget) {
 	</aside>
 }
 
-// assistantEmpty is what an empty conversation shows.
-templ assistantEmpty(recipe bool) {
+// assistantEmpty is what an empty conversation shows. recipe is set when
+// the message will be about one, sites when recipe sites can be searched.
+templ assistantEmpty(recipe, sites bool) {
 	<div class="assistant__empty">
 		<span class="assistant__empty-icon" aria-hidden="true">
 			@iconSparkle(22)
@@ -85,12 +109,18 @@ templ assistantEmpty(recipe bool) {
 		<p class="assistant__lead">{ i18n.T(ctx, "assistant.empty.lead") }</p>
 		<ul class="assistant__ideas" role="list" data-assistant-ideas hidden>
 			if recipe {
-				@assistantIdea("assistant.idea.swap")
+				@assistantIdea("assistant.idea.adapt")
+				@assistantIdea("assistant.idea.scale")
+				@assistantIdea("assistant.idea.photo")
 				@assistantIdea("assistant.idea.buy")
-				@assistantIdea("assistant.idea.plan")
 			} else {
 				@assistantIdea("assistant.idea.week")
-				@assistantIdea("assistant.idea.quick")
+				@assistantIdea("assistant.idea.home")
+				if sites {
+					@assistantIdea("assistant.idea.new")
+				} else {
+					@assistantIdea("assistant.idea.quick")
+				}
 				@assistantIdea("assistant.idea.list")
 			}
 		</ul>
@@ -173,7 +203,7 @@ templ assistantComposer(v AssistantPageView) {
 		<div class="suggest assistant__suggest" id="assistant-suggest" hidden>
 			<ul class="suggest__options" id="assistant-options" role="listbox" aria-label={ i18n.T(ctx, "assistant.refs.label") }></ul>
 		</div>
-		<form id="assistant-form" method="post" action="/assistant/messages" data-on:submit={ assistantPost } novalidate>
+		<form id="assistant-form" method="post" action="/assistant/messages" enctype="multipart/form-data" data-on:submit={ assistantPost } novalidate>
 			<input type="hidden" name="id" value={ f.Value("id") }/>
 			<input type="hidden" name="chat" value={ v.Chat }/>
 			<input
@@ -196,7 +226,9 @@ templ assistantComposer(v AssistantPageView) {
 					</li>
 				}
 			</ul>
+			@composerPhotos(v.Photos)
 			<div class="assistant__field">
+				@attachButton()
 				<button type="button" class="icon-btn assistant__at" data-assistant-at aria-label={ i18n.T(ctx, "assistant.refs.add") } title={ i18n.T(ctx, "assistant.refs.add") } hidden>
 					@iconAt()
 				</button>
@@ -221,7 +253,8 @@ templ assistantComposer(v AssistantPageView) {
 					@iconStop()
 				</button>
 			</div>
-			@AssistantNote(f.Error("text")+f.Error("refs")+f.Alert, "", "")
+			@photoFiles(v.Waiting)
+			@AssistantNote(f.Error("text")+f.Error("refs")+f.Error("photos")+f.Alert, "", "")
 			if v.Refused && !v.New {
 				<p class="assistant__back"><a href={ templ.SafeURL(ChatHref(v.Chat)) }>{ i18n.T(ctx, "assistant.back") }</a></p>
 			}
@@ -243,6 +276,7 @@ templ assistantComposer(v AssistantPageView) {
 				</button>
 			</li>
 		</template>
+		@photoTemplate()
 		<template data-assistant-option>
 			<li role="option" class="suggest__option assistant__option">
 				<span class="tile tile--sm assistant__option-icon" aria-hidden="true"></span>
@@ -277,8 +311,9 @@ templ refIcon(kind string) {
 
 // AssistantOffPage is what the assistant's addresses show while the
 // household has it turned off. admin links to the setting. The member's
-// chats are listed to delete them, not to open them.
-templ AssistantOffPage(p Page, admin bool, list ChatListView) {
+// chats are listed to delete them, not to open them; instructions offers
+// to delete theirs.
+templ AssistantOffPage(p Page, admin bool, list ChatListView, instructions bool) {
 	@Layout(p) {
 		<div class="card stack narrow">
 			<p class="lead">{ i18n.T(ctx, "assistant.off.body") }</p>
@@ -289,6 +324,12 @@ templ AssistantOffPage(p Page, admin bool, list ChatListView) {
 				<a class="btn btn--primary" href="/settings/ai">{ i18n.T(ctx, "assistant.off.settings") }</a>
 			}
 		</div>
+		if instructions {
+			<div class="card stack narrow">
+				<p class="prompt-note">{ i18n.T(ctx, "instructions.kept") }</p>
+				@postButton(InstructionsPath+"/delete", i18n.T(ctx, "instructions.delete"), "btn btn--destructive", nil)
+			</div>
+		}
 		if len(list.Chats) > 0 {
 			<section class="stack narrow chats-kept" aria-labelledby="chats-kept-title">
 				<h2 class="section-title" id="chats-kept-title">{ i18n.T(ctx, "chat.list") }</h2>
@@ -320,6 +361,7 @@ templ AssistantPage(p Page, v AssistantPageView) {
 			</a>
 			@ChatList(v.List)
 			<p class="fine-print chats__note">{ i18n.T(ctx, "chat.private") }</p>
+			<a class="chats__mine" href={ templ.SafeURL(InstructionsPath) }>{ i18n.T(ctx, "chat.instructions") }</a>
 		</section>
 		if v.Older {
 			<div id="assistant" class="assistant assistant--page">
@@ -340,7 +382,7 @@ templ AssistantPage(p Page, v AssistantPageView) {
 				{ currentAttrs(v.Current)... }
 				{ assistantTexts(func(k i18n.Key) string { return i18n.T(ctx, k) })... }
 			>
-				@assistantEmpty(v.Current != nil && v.Current.Kind == RefKindRecipe)
+				@assistantEmpty(v.Current != nil && v.Current.Kind == RefKindRecipe, v.Sites)
 				@AssistantMore(v.More)
 				@AssistantOlder()
 				@AssistantLog(v.Log)
@@ -499,7 +541,12 @@ templ AssistantTurn(v AssistantTurnView) {
 					}
 				</ul>
 			}
-			<p class="turn__text" data-turn-text>{ v.Text }</p>
+			if len(v.SentPhotos) > 0 {
+				@sentPhotos(v.SentPhotos)
+			}
+			if v.Text != "" {
+				<p class="turn__text" data-turn-text>{ v.Text }</p>
+			}
 		</div>
 		<div class="turn__answer">
 			<h3 class="visually-hidden">{ i18n.T(ctx, "assistant.title") }</h3>

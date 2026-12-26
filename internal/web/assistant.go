@@ -128,8 +128,13 @@ func (s *Server) assistantSend(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
+	badPhoto, photosOK, err := s.readMessage(w, r, sc)
+	if err != nil {
+		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
+		return
+	}
 	f := formOf(r, "id", "text")
-	in := assistant.SendInput{Text: f.Value("text"), New: r.PostFormValue("new") != ""}
+	in := assistant.SendInput{Text: f.Value("text"), New: r.PostFormValue("new") != "", Attachments: photoIDs(r)}
 	if in.Conversation, err = s.postedChat(r, sc, in.New); err != nil {
 		s.serverError(w, r, err)
 		return
@@ -161,7 +166,12 @@ func (s *Server) assistantSend(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	t, err := s.assistant.Send(ctx, sc, identity(r).UserID, in)
+	var t assistant.Turn
+	if photosOK {
+		t, err = s.assistant.Send(ctx, sc, identity(r).UserID, in)
+	} else {
+		err = assistant.FieldErrors{"photos": badPhoto}
+	}
 	status := http.StatusUnprocessableEntity
 	var bad bool
 	if f, bad = withErrors(ctx, f, err); !bad && err != nil {
@@ -188,7 +198,7 @@ func (s *Server) assistantSend(w http.ResponseWriter, r *http.Request) {
 	case err == nil:
 		s.toChat(w, r, t.Conversation, t.ID, false)
 	case isDatastar(r):
-		s.sendPatches(w, r, patchTempl(ui.AssistantNote(cmp.Or(f.Error("text"), f.Error("refs"), f.Alert), "", "")), patchTempl(ui.AssistantElsewhere(elsewhere)))
+		s.sendPatches(w, r, patchTempl(ui.AssistantNote(cmp.Or(f.Error("text"), f.Error("refs"), f.Error("photos"), f.Alert), "", "")), patchTempl(ui.AssistantElsewhere(elsewhere)))
 	default:
 		// The id may be what was wrong with it.
 		delete(f.Values, "id")
@@ -197,6 +207,10 @@ func (s *Server) assistantSend(w http.ResponseWriter, r *http.Request) {
 		}
 		page := chatPage{form: f, about: r.PostFormValue("current"), refs: posted}
 		gone := errors.Is(err, assistant.ErrNoConversation)
+		if page.photos, err = s.assistant.Unsent(ctx, sc, identity(r).UserID, in.Attachments); err != nil {
+			s.serverError(w, r, err)
+			return
+		}
 		page.chat, err = s.assistant.Conversation(ctx, sc, identity(r).UserID, in.Conversation)
 		if page.fresh = errors.Is(err, assistant.ErrNoConversation); err != nil && !page.fresh {
 			s.serverError(w, r, err)
@@ -434,6 +448,7 @@ func turnView(ctx context.Context, t assistant.Turn) ui.AssistantTurnView {
 	for _, r := range t.Refs {
 		v.Refs = append(v.Refs, refView(r))
 	}
+	v.SentPhotos = photoViews(t.Attachments)
 	for _, st := range t.Steps {
 		step := ui.AssistantStep{Label: st.Label, Before: st.Before, Href: refHref(st.Ref), State: string(st.State)}
 		if st.Tool == assistant.StepRef {
@@ -455,7 +470,10 @@ func turnView(ctx context.Context, t assistant.Turn) ui.AssistantTurnView {
 	}
 	for _, a := range t.Actions {
 		tool := assistantTool(a.Tool)
-		action := ui.AssistantAction{ID: a.ID, Title: i18n.T(ctx, tool.label), Label: a.Target.Label, State: string(a.State)}
+		action := ui.AssistantAction{ID: a.ID, Title: i18n.T(ctx, tool.label), Label: showHidden(ctx, a.Target.Label), State: string(a.State)}
+		if a.Target.Kind == assistant.RefInstructions {
+			action.Label = i18n.T(ctx, "instructions.title") // not the one of back then
+		}
 		if !tool.deletes || a.State != assistant.ActionDone {
 			action.Href = refHref(&a.Target)
 		}
@@ -490,6 +508,8 @@ func turnErrorKey(code ai.ErrorCode) i18n.Key {
 	switch code {
 	case ai.CodeProviderError:
 		return "assistant.error.provider"
+	case ai.CodeNoImages:
+		return "assistant.error.noImages"
 	case ai.CodeRefused:
 		return "assistant.error.refused"
 	case ai.CodeLimit:
@@ -509,10 +529,12 @@ func actionError(ctx context.Context, a assistant.Action) string {
 }
 
 func changeView(ctx context.Context, c assistant.Change) ui.AssistantChange {
-	v := ui.AssistantChange{Before: textLines(c.Before), After: textLines(c.After)}
+	v := ui.AssistantChange{Before: textLines(showHidden(ctx, c.Before)), After: textLines(showHidden(ctx, c.After))}
 	switch c.Field {
 	case changeURL, changePhoto, changeSource:
 		v.Address = true
+	case changeInstructions, changePrivate:
+		v.Whole = true
 	}
 	key, ok := changeKeys[c.Field]
 	if !ok {
@@ -525,6 +547,47 @@ func changeView(ctx context.Context, c assistant.Change) ui.AssistantChange {
 	return v
 }
 
+// showHidden puts a note in the place of characters that a member could not
+// see in what they confirm (assistant.Hidden). It leaves those that writing
+// needs: joiners inside emoji and in scripts other than Latin, Greek and
+// Cyrillic, and one variation selector after a symbol or digit.
+func showHidden(ctx context.Context, s string) string {
+	if !strings.ContainsFunc(s, assistant.Hidden) {
+		return s
+	}
+	var b strings.Builder
+	hidden := 0
+	flush := func() {
+		if hidden > 0 {
+			b.WriteString(plural(ctx, hidden, "assistant.change.hiddenOne", "assistant.change.hidden"))
+		}
+		hidden = 0
+	}
+	var base, last rune // the last visible character, and the last one kept
+	for _, r := range s {
+		keep := !assistant.Hidden(r) || r == '\n' || r == '\r' || r == '\t'
+		switch {
+		case keep:
+			base = r
+		case hidden > 0 || base == 0:
+		case r == '\ufe0e' || r == '\ufe0f':
+			keep = last == base && (unicode.IsSymbol(base) || unicode.IsPunct(base) || unicode.IsDigit(base))
+		case r == '\u200c' || r == '\u200d':
+			keep = (last == base || last == '\ufe0f') && (unicode.IsSymbol(base) || unicode.In(base, unicode.L, unicode.M)) &&
+				!unicode.In(base, unicode.Latin, unicode.Greek, unicode.Cyrillic)
+		}
+		if !keep {
+			hidden++
+			continue
+		}
+		flush()
+		b.WriteRune(r)
+		last = r
+	}
+	flush()
+	return b.String()
+}
+
 func textLines(s string) []string {
 	if s == "" {
 		return nil
@@ -534,27 +597,29 @@ func textLines(s string) []string {
 
 // changeKeys names the fields of assistant.Change.
 var changeKeys = map[string]i18n.Key{
-	changeName:        "assistant.change.name",
-	changeDescription: "assistant.change.description",
-	changePrep:        "assistant.change.prep",
-	changeCook:        "assistant.change.cook",
-	changeServings:    "assistant.change.servings",
-	changeSource:      "assistant.change.source",
-	changeNotes:       "assistant.change.notes",
-	changeTags:        "assistant.change.tags",
-	changeIngredients: "assistant.change.ingredients",
-	changeSteps:       "assistant.change.steps",
-	changeLinks:       "assistant.change.links",
-	changePhoto:       "assistant.change.photo",
-	changeURL:         "assistant.change.url",
-	changeDate:        "assistant.change.date",
-	changePlanned:     "assistant.change.planned",
-	changeList:        "assistant.change.list",
-	changeEntries:     "assistant.change.entries",
-	changeCategory:    "assistant.change.category",
-	changeAmount:      "assistant.change.amount",
-	changeNote:        "assistant.change.note",
-	changeRecipes:     "assistant.change.recipes",
+	changeName:         "assistant.change.name",
+	changeDescription:  "assistant.change.description",
+	changePrep:         "assistant.change.prep",
+	changeCook:         "assistant.change.cook",
+	changeServings:     "assistant.change.servings",
+	changeSource:       "assistant.change.source",
+	changeNotes:        "assistant.change.notes",
+	changeTags:         "assistant.change.tags",
+	changeIngredients:  "assistant.change.ingredients",
+	changeSteps:        "assistant.change.steps",
+	changeLinks:        "assistant.change.links",
+	changePhoto:        "assistant.change.photo",
+	changeURL:          "assistant.change.url",
+	changeDate:         "assistant.change.date",
+	changePlanned:      "assistant.change.planned",
+	changeList:         "assistant.change.list",
+	changeEntries:      "assistant.change.entries",
+	changeCategory:     "assistant.change.category",
+	changeAmount:       "assistant.change.amount",
+	changeNote:         "assistant.change.note",
+	changeRecipes:      "assistant.change.recipes",
+	changeInstructions: "assistant.change.instructions",
+	changePrivate:      "assistant.change.private",
 }
 
 // toolView is how the conversation shows a tool.
@@ -573,7 +638,9 @@ var toolViews = map[string]toolView{
 	"suggest_recipes":      {label: "assistant.tool.suggest", lookup: true},
 	"list_tags":            {label: "assistant.tool.tags", lookup: true},
 	"get_recipe_nutrition": {label: "assistant.tool.nutrition", lookup: true},
+	"get_cooking_history":  {label: "assistant.tool.history", lookup: true},
 	"search_web_recipes":   {label: "assistant.tool.searchWeb", lookup: true},
+	toolInstructions:       {label: "assistant.tool.instructions"},
 	toolSearchPhotos:       {label: "assistant.tool.searchPhotos", lookup: true},
 	"create_recipe":        {label: "assistant.tool.createRecipe"},
 	"update_recipe":        {label: "assistant.tool.updateRecipe"},

@@ -276,10 +276,16 @@ func (s *Server) renderAccount(w http.ResponseWriter, r *http.Request, status in
 		}
 		v.SSO = &ui.SSOLink{Name: s.cfg.OIDC.Name, Linked: linked, CanLink: s.ssoAvailable()}
 	}
-	if !s.assistantOn(ctx) {
+	if v.Assistant = s.assistantOn(ctx); !v.Assistant {
 		sc, err := s.db.Scope(ctx)
 		if err == nil {
 			_, err = s.assistant.Latest(ctx, sc, id.UserID)
+		}
+		if errors.Is(err, assistant.ErrNoConversation) {
+			var kept bool
+			if kept, err = s.hasInstructions(ctx, sc); err == nil && !kept {
+				err = assistant.ErrNoConversation
+			}
 		}
 		if err != nil && !errors.Is(err, assistant.ErrNoConversation) {
 			s.serverError(w, r, err)

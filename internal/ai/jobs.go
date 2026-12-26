@@ -41,6 +41,9 @@ const (
 	CodeRefused        ErrorCode = "refused"
 	CodeLimit          ErrorCode = "limit"
 	CodeInterrupted    ErrorCode = "interrupted"
+	// CodeNoImages: the model can't read the photos it was sent. Only the
+	// assistant sends any.
+	CodeNoImages ErrorCode = "no_images"
 )
 
 // MaxActiveJobs is how many queued or running imports one user may have.

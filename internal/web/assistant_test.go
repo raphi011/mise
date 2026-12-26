@@ -373,6 +373,7 @@ func TestAssistantReferences(t *testing.T) {
 
 	for path, want := range map[string]string{
 		e.anna.recipePath(dal):           `data-current="recipe:` + dal + `:Dal"`,
+		e.anna.recipePath(dal) + "/cook": `data-current="recipe:` + dal + `:Dal"`,
 		e.anna.recipePath(dal) + "/edit": `data-current="recipe:` + dal + `:Dal"`,
 		"/groceries/lists/" + list:       `data-current="list:` + list + `:`,
 	} {

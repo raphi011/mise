@@ -588,7 +588,7 @@ function setupCook() {
     render();
     const url = new URL(location.href);
     url.searchParams.set("step", String(i + 1));
-    history.replaceState(null, "", url);
+    history.replaceState(history.state, "", url); // the assistant keeps its step there
     steps[i].querySelector(".cook__count").focus();
   };
 
@@ -864,7 +864,7 @@ const plan = {
   // outside reports whether a click landed away from anything that acts
   // on the selection.
   outside(e) {
-    return !e.target.closest("[data-sel], .plan-selbar, dialog, #toast, #sheet, #assistant");
+    return !e.target.closest("[data-sel], .plan-selbar, dialog, #toast, #sheet, #assistant, .nav [href='/assistant']");
   },
 
   // prune drops keys whose items are no longer on the page.

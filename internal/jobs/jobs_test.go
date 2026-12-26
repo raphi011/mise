@@ -515,14 +515,17 @@ func TestSweepChats(t *testing.T) {
 		exec(`INSERT INTO memberships (household_id, user_id, role, created_at, updated_at) VALUES (?, ?, 'member', ?, ?)`, other.ID, hh.Member, long, long)
 		gone := chat(hh.ID, hh.Member)
 		kept := []uuid.UUID{chat(hh.ID, hh.Admin), chat(other.ID, hh.Member), chat(other.ID, other.Member)}
+		for _, m := range [][2]uuid.UUID{{hh.ID, hh.Member}, {hh.ID, hh.Admin}, {other.ID, hh.Member}} {
+			exec(`INSERT INTO assistant_instructions (household_id, user_id, text, updated_at) VALUES (?, ?, 'No nuts', ?)`, m[0], m[1], long)
+		}
 		remove := func(at any) {
 			exec(`UPDATE memberships SET removed_at = ? WHERE household_id = ? AND user_id = ?`, at, hh.ID, hh.Member)
 		}
 		s := NewSweeper(db, slog.New(slog.DiscardHandler), func() time.Time { return now }, 0)
 		sweep := func(when string, want int64) {
 			t.Helper()
-			if got, err := s.Sweep(ctx); err != nil || got.Chats != want {
-				t.Fatalf("%s: %+v, %v; want %d chats", when, got, err, want)
+			if got, err := s.Sweep(ctx); err != nil || got.Chats != want || got.Instructions != want {
+				t.Fatalf("%s: %+v, %v; want %d chats and instructions", when, got, err, want)
 			}
 		}
 		sweep("a member", 0)
@@ -540,6 +543,57 @@ func TestSweepChats(t *testing.T) {
 		}
 		if len(left) != len(kept) || slices.Contains(left, gone) {
 			t.Errorf("messages of %v left, want those of %v", left, kept)
+		}
+		var n int
+		if err := db.System().Read().QueryRow(ctx, `SELECT count(*) FROM assistant_instructions WHERE NOT (household_id = ? AND user_id = ?)`, hh.ID, hh.Member).Scan(&n); err != nil || n != 2 {
+			t.Errorf("%d instructions of the others left, %v", n, err)
+		}
+	})
+}
+
+// TestSweepAttachments checks that photos picked for the assistant go when
+// their message is not sent within a day, and stay with it when it is.
+func TestSweepAttachments(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, db *store.DB) {
+		ctx := t.Context()
+		now := time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC)
+		hh := storetest.NewHousehold(t, db, "home")
+		conversation, turn := store.NewID(), store.NewID()
+		kept := []uuid.UUID{store.NewID(), store.NewID()}
+		if err := db.System().Tx(ctx, func(ctx context.Context, q store.Querier) error {
+			long := store.T(now.Add(-300 * 24 * time.Hour))
+			if _, err := q.Exec(ctx, `INSERT INTO assistant_conversations (id, household_id, user_id, opening, created_at, active_at) VALUES (?, ?, ?, '', ?, ?)`,
+				conversation, hh.ID, hh.Member, long, long); err != nil {
+				return err
+			}
+			if _, err := q.Exec(ctx, `INSERT INTO assistant_turns (id, household_id, user_id, conversation_id, text, refs, status, reply, steps, actions, input_tokens, output_tokens, created_at, updated_at)
+				VALUES (?, ?, ?, ?, '', '[]', 'done', '', '[]', '[]', 0, 0, ?, ?)`, turn, hh.ID, hh.Member, conversation, long, long); err != nil {
+				return err
+			}
+			for _, a := range []struct {
+				id   uuid.UUID
+				turn *uuid.UUID
+				at   store.Time
+			}{{kept[0], &turn, long}, {kept[1], nil, store.T(now.Add(-23 * time.Hour))}, {store.NewID(), nil, store.T(now.Add(-25 * time.Hour))}} {
+				if _, err := q.Exec(ctx, `INSERT INTO assistant_attachments (id, household_id, user_id, turn_id, position, width, height, photo, thumb, created_at)
+					VALUES (?, ?, ?, ?, 0, 1, 1, ?, ?, ?)`, a.id, hh.ID, hh.Member, a.turn, []byte("p"), []byte("t"), a.at); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := NewSweeper(db, slog.New(slog.DiscardHandler), func() time.Time { return now }, 0).Sweep(ctx)
+		if err != nil || got.Attachments != 1 {
+			t.Fatalf("%+v, %v", got, err)
+		}
+		var left []uuid.UUID
+		if err := db.System().Read().Select(ctx, &left, `SELECT id FROM assistant_attachments`); err != nil {
+			t.Fatal(err)
+		}
+		if len(left) != 2 || !slices.Contains(left, kept[0]) || !slices.Contains(left, kept[1]) {
+			t.Errorf("left %v, want %v", left, kept)
 		}
 	})
 }

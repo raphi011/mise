@@ -2,6 +2,7 @@ package ai
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"net/http"
 	"strings"
@@ -59,6 +60,11 @@ func (m *anthropicModel) Chat(ctx context.Context, req Request) (Response, error
 		params.Tools = append(params.Tools, anthropic.BetaToolUnionParam{OfTool: tool})
 	}
 	if req.Cache {
+		// The messages of a new turn don't continue the last one's, so what
+		// stays the same (tools, system prompt) is cached by itself too.
+		if len(params.System) > 0 {
+			params.System[0].CacheControl = anthropic.NewBetaCacheControlEphemeralParam()
+		}
 		params.CacheControl = anthropic.NewBetaCacheControlEphemeralParam()
 	}
 	if len(params.Tools) == 0 {
@@ -78,9 +84,9 @@ func (m *anthropicModel) Chat(ctx context.Context, req Request) (Response, error
 		}
 		var apiErr *anthropic.Error
 		if errors.As(err, &apiErr) {
-			return Response{}, providerError(ctx, err, apiErr.StatusCode, apiErr.Message)
+			return Response{}, providerError(ctx, err, m.model, apiErr.StatusCode, apiErr.Message)
 		}
-		return Response{}, providerError(ctx, err, 0, "")
+		return Response{}, providerError(ctx, err, m.model, 0, "")
 	}
 	msg.Content = afterFallback(msg.Content)
 	out := Response{
@@ -227,6 +233,10 @@ func (m *anthropicModel) messages(in []Message) []anthropic.BetaMessageParam {
 		var blocks []anthropic.BetaContentBlockParamUnion
 		for _, r := range msg.ToolResults {
 			blocks = append(blocks, anthropic.NewBetaToolResultBlock(r.CallID, r.Content, r.IsError))
+		}
+		for _, img := range msg.Images {
+			blocks = append(blocks, anthropic.NewBetaImageBlock(anthropic.BetaBase64ImageSourceParam{
+				Data: base64.StdEncoding.EncodeToString(img.JPEG), MediaType: anthropic.BetaBase64ImageSourceMediaTypeImageJPEG}))
 		}
 		if msg.Text != "" {
 			blocks = append(blocks, anthropic.NewBetaTextBlock(msg.Text))

@@ -1,0 +1,73 @@
+package ui
+
+import "github.com/raphi011/mise/internal/i18n"
+
+// Photos in messages to the assistant: in the form, where assistant.js
+// uploads each as it is picked, and in the conversation.
+
+// composerPhotos are the photos of the message being written. Without
+// JavaScript they are checked boxes, to leave one out.
+templ composerPhotos(photos []SentPhoto) {
+	<div class="assistant__attached" data-assistant-attached>
+		<ul class="assistant__photos" data-assistant-photos role="list" aria-label={ i18n.T(ctx, "assistant.photo.list") }>
+			for i, p := range photos {
+				<li class="photo-chip">
+					<label class="photo-chip__box">
+						<input type="checkbox" name="attached" value={ p.ID } checked aria-label={ i18n.T(ctx, "assistant.photo.keep", i+1) }/>
+						<img class="photo-chip__img" src={ p.Src(PhotoThumb) } alt=""/>
+					</label>
+				</li>
+			}
+		</ul>
+		<p class="assistant__photo-hint">{ i18n.T(ctx, "assistant.photo.hint") }</p>
+	</div>
+}
+
+templ attachButton() {
+	<button type="button" class="icon-btn assistant__at" data-assistant-attach aria-label={ i18n.T(ctx, "assistant.photo.add") } title={ i18n.T(ctx, "assistant.photo.add") } hidden>
+		@iconCamera()
+	</button>
+}
+
+// photoFiles is how to add photos without JavaScript, and what the button
+// opens with it. It comes after the text: reading stops at files past the
+// limit, and what follows them would be lost. The types make phones offer
+// the camera and hand over HEIC photos as JPEG.
+templ photoFiles(off bool) {
+	<div class="assistant__files" data-assistant-files>
+		<label for="assistant-files">{ i18n.T(ctx, "assistant.photo.files") }</label>
+		<input type="file" id="assistant-files" name="photo_file" accept="image/jpeg,image/png,image/webp" multiple disabled?={ off } aria-describedby="assistant-files-hint"/>
+		<p class="assistant__photo-hint" id="assistant-files-hint">{ i18n.T(ctx, "assistant.photo.hint") }</p>
+	</div>
+}
+
+templ photoTemplate() {
+	<template data-assistant-photo>
+		<li class="photo-chip">
+			<input type="hidden" name="attached" disabled/>
+			<img class="photo-chip__img" alt="" hidden/>
+			<button type="button" class="photo-chip__remove">
+				<span>
+					@iconRemove()
+				</span>
+			</button>
+		</li>
+	</template>
+}
+
+// sentPhotos are the photos in a message, each linked to its full size.
+templ sentPhotos(photos []SentPhoto) {
+	<ul class={ "turn__photos", templ.KV("turn__photos--one", len(photos) == 1) } role="list">
+		for i, p := range photos {
+			<li>
+				<a href={ templ.SafeURL(p.Src(PhotoFull)) } target="_blank" rel="noopener" aria-label={ i18n.T(ctx, "assistant.photo.open", i+1) }>
+					<img src={ p.Src(PhotoThumb) } alt={ i18n.T(ctx, "assistant.photo.alt", i+1) } width={ itoa(p.Width) } height={ itoa(p.Height) }/>
+				</a>
+			</li>
+		}
+	</ul>
+}
+
+templ iconCamera() {
+	<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7H8l1.4-2h5.2L16 7h2.5A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"></path><circle cx="12" cy="12.8" r="3.4"></circle></svg>
+}

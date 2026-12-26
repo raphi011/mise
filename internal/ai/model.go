@@ -48,6 +48,9 @@ type Message struct {
 	Role Role
 	// Text is the turn's text: the user's input, or what the model said.
 	Text string
+	// Images come before the text (user turns). Not every model can read
+	// them; see NoImages.
+	Images []Image
 	// ToolCalls are the model's tool calls (assistant turns).
 	ToolCalls []ToolCall
 	// ToolResults answer the previous turn's calls (user turns).
@@ -56,6 +59,13 @@ type Message struct {
 	// raw is the provider's own form of an assistant turn, replayed
 	// unchanged so thinking blocks keep their signatures.
 	raw any
+}
+
+// Image is a picture for the model.
+type Image struct {
+	// JPEG is the encoded image. Providers scale down what is over about
+	// 1568 pixels.
+	JPEG []byte
 }
 
 // ToolCall is the model asking to run a tool.
@@ -142,6 +152,8 @@ type ProviderError struct {
 	// Status is the HTTP status, 0 when the provider was not reached.
 	Status  int
 	Message string
+	// Model is the configured model, which messages often name.
+	Model string
 }
 
 func (e *ProviderError) Error() string {
@@ -153,7 +165,7 @@ func (e *ProviderError) Error() string {
 
 // providerError wraps err unless it is the context ending, which callers
 // report as cancellation or the job's time limit.
-func providerError(ctx context.Context, err error, status int, message string) error {
+func providerError(ctx context.Context, err error, model string, status int, message string) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -163,7 +175,7 @@ func providerError(ctx context.Context, err error, status int, message string) e
 	if message == "" {
 		message = err.Error()
 	}
-	return &ProviderError{Status: status, Message: message}
+	return &ProviderError{Status: status, Message: message, Model: model}
 }
 
 // errStreamCut means a streamed reply stopped before its end.

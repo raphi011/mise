@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"runtime/debug"
 	"slices"
@@ -104,12 +105,27 @@ func (r *run) loop(ctx context.Context, m ai.Model, prev []Turn, content string)
 			return err
 		}
 	}
+	prompt, _, err := s.Prompt(ctx, r.sc)
+	if err != nil {
+		return err
+	}
+	system := prompt + "\n\n" + FixedPrompt
+	// An answer without them could suggest what the member must not eat.
+	instructions, err := s.Instructions(ctx, r.sc, r.key.user)
+	if err != nil {
+		return err
+	}
 	var tools []ai.Tool
 	for _, t := range box.Tools() {
 		tools = append(tools, t.Tool)
 	}
 	cur, _ := s.Running(r.key.user, r.key.household)
-	msgs := conversation(prev, cur, preamble, content)
+	images, err := s.images(ctx, r.sc, r.key.user, shown(prev, cur))
+	if err != nil {
+		return err
+	}
+	msgs := conversation(prev, cur, instructions, preamble, content, images)
+	asked := len(msgs)
 	userTexts := []string{cur.Text}
 	for _, t := range replayed(prev) {
 		userTexts = append(userTexts, t.Text)
@@ -119,7 +135,7 @@ func (r *run) loop(ctx context.Context, m ai.Model, prev []Turn, content string)
 	// will, both in tokens. Servers count for themselves; what they have
 	// not seen yet, or do not count, is estimated.
 	calls, used := 0, 0
-	next := estimate(systemPrompt) + estimateJSON(tools) + estimate(texts(msgs)...)
+	next := estimate(system) + estimateJSON(tools) + estimate(texts(msgs)...) + len(images)*attachmentTokens
 	for range maxModelCalls {
 		if err := s.alive(ctx); err != nil {
 			return err
@@ -129,11 +145,24 @@ func (r *run) loop(ctx context.Context, m ai.Model, prev []Turn, content string)
 		}
 		streamed := false
 		r.paragraph()
-		res, err := m.Chat(ctx, ai.Request{System: systemPrompt, Messages: msgs, Tools: tools, MaxTokens: maxOutputTokens, Cache: true,
+		req := ai.Request{System: system, Messages: msgs, Tools: tools, MaxTokens: maxOutputTokens, Cache: true,
 			OnText: func(delta string) {
 				streamed = true
 				r.text(delta)
-			}})
+			}}
+		res, err := m.Chat(ctx, req)
+		if len(images) > 0 && ai.NoImages(err) {
+			if len(cur.Attachments) > 0 {
+				return fmt.Errorf("%w: %w", ai.ErrNoImages, err)
+			}
+			// The model was changed since those photos were sent. The new
+			// message can do without them.
+			next -= len(images) * attachmentTokens
+			images = nil
+			msgs = append(conversation(prev, cur, instructions, preamble, content, nil), msgs[asked:]...)
+			req.Messages = msgs
+			res, err = m.Chat(ctx, req)
+		}
 		if err != nil {
 			return err
 		}
@@ -236,7 +265,7 @@ func (r *run) call(ctx context.Context, box Toolbox, c ai.ToolCall, userTexts []
 	}
 	label := truncate(box.Label(c.Name, in), maxLabel)
 	if box.NeedsConfirm(ctx, c.Name, in, userTexts) {
-		a, err := box.Preview(ctx, c.Name, in)
+		a, err := box.Preview(ctx, c.Name, in, userTexts)
 		if ctx.Err() != nil {
 			return ai.ToolResult{}, ctx.Err()
 		}

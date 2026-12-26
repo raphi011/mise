@@ -33,7 +33,8 @@ const (
 
 // chat wraps the assistant's handlers: while it is off in the household
 // they answer with a page that says so and lists the member's chats. Those
-// can still be deleted, so deleting is not wrapped.
+// and the member's instructions can still be deleted, so deleting is not
+// wrapped.
 func (s *Server) chat(h http.HandlerFunc) http.Handler {
 	return s.user(func(w http.ResponseWriter, r *http.Request) {
 		if s.assistantOn(r.Context()) {
@@ -60,7 +61,12 @@ func (s *Server) chat(h http.HandlerFunc) http.Handler {
 			return
 		}
 		list.Closed = true
-		s.render(w, r, status, ui.AssistantOffPage(s.page(r, i18n.T(ctx, "chat.title"), ui.NavNone), identity(r).IsAdmin(), list))
+		kept, err := s.hasInstructions(ctx, sc)
+		if err != nil {
+			s.serverError(w, r, err)
+			return
+		}
+		s.render(w, r, status, ui.AssistantOffPage(s.page(r, i18n.T(ctx, "chat.title"), ui.NavNone), identity(r).IsAdmin(), list, kept))
 	})
 }
 
@@ -176,6 +182,8 @@ type chatPage struct {
 	// references of a message that was not taken, nil to offer just about.
 	about string
 	refs  []assistant.Ref
+	// photos are those of a message that was not taken.
+	photos []assistant.Attachment
 }
 
 func (s *Server) renderChat(w http.ResponseWriter, r *http.Request, status int, in chatPage) {
@@ -209,6 +217,7 @@ func (s *Server) renderChat(w http.ResponseWriter, r *http.Request, status int, 
 		shown = in.chat.ID.String()
 	}
 	v.Chat = in.chat.ID.String()
+	v.Sites = p.Assistant != nil && p.Assistant.Sites
 	p.Actions = ui.ChatActions(shown)
 	if v.List, err = s.chatList(ctx, sc, id, shown, v.Limit); err != nil {
 		s.serverError(w, r, err)
@@ -243,6 +252,7 @@ func (s *Server) renderChat(w http.ResponseWriter, r *http.Request, status int, 
 	for _, ref := range in.refs {
 		v.Refs = append(v.Refs, refView(ref))
 	}
+	v.Photos = photoViews(in.photos)
 	if v.Log.Running != "" && r.Method == http.MethodGet && !v.Older {
 		// Nothing can be sent meanwhile, so the field is off and the reload
 		// takes no typed text with it.

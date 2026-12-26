@@ -50,6 +50,12 @@ func (s *Server) renderAISettings(w http.ResponseWriter, r *http.Request, status
 	}
 	v := ui.AISettingsView{Form: form, HasKey: st.HasKey, KeyUnreadable: st.KeyUnreadable,
 		HasPixabayKey: st.HasPixabayKey, PixabayKeyUnreadable: st.PixabayKeyUnreadable, TestError: testErr}
+	if v.Assistant = st.Enabled && st.AllowAssistant; v.Assistant {
+		if _, v.PromptCustom, err = s.assistant.Prompt(ctx, sc); err != nil {
+			s.serverError(w, r, err)
+			return
+		}
+	}
 	v.Status, v.StatusClass = connectionStatus(st)
 	if status == http.StatusOK && testErr == "" {
 		switch r.URL.Query().Get("done") {

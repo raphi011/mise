@@ -200,7 +200,7 @@ func confirm(e *assistantEnv, b *toolbox, a assistant.Action) error {
 
 func (e *assistantEnv) preview(t *testing.T, b *toolbox, tool string, in obj) assistant.Action {
 	t.Helper()
-	a, err := b.Preview(e.ctx, tool, raw(t, in))
+	a, err := b.Preview(e.ctx, tool, raw(t, in), nil)
 	if err != nil {
 		t.Fatalf("%s: %v", tool, err)
 	}
@@ -381,7 +381,7 @@ func TestNeedsConfirm(t *testing.T) {
 func TestToolboxTools(t *testing.T) {
 	e := newAssistantEnv(t, storetest.SQLite(t))
 	b := e.box(t)
-	if n := len(b.Tools()); n != 31 {
+	if n := len(b.Tools()); n != 33 {
 		t.Errorf("%d tools", n)
 	}
 	for _, tool := range b.Tools() {
@@ -481,7 +481,7 @@ func TestPreviewAndApply(t *testing.T) {
 			{"delete_shopping_list", obj{"list_id": first.ID.String()}, "at least one list"},
 			{"create_recipe", obj{"name": "", "servings": 1, "source_url": "https://a.example"}, "- name:"},
 		} {
-			if _, err := b.Preview(e.ctx, c.tool, raw(t, c.in)); err == nil || !strings.Contains(err.Error(), c.want) {
+			if _, err := b.Preview(e.ctx, c.tool, raw(t, c.in), nil); err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Errorf("%s %v: %v", c.tool, c.in, err)
 			}
 		}
