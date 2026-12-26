@@ -370,7 +370,17 @@ recipe data, which most large recipe sites do. Ingredient groups
 ("Sauce") come along from WP Recipe Maker cards and other mise servers;
 other pages import as one list. For other pages and pasted
 text an admin connects a model under Settings › AI import: the Anthropic
-API, an OpenAI-compatible API, or a local Ollama server.
+API, an OpenAI-compatible API, or a local Ollama server. With "Look up
+your grocery items" on, each such import sends the model the names of the
+household's items and their categories, so it can match all ingredients in
+one reply. A household whose list is over 8 KB (some 500 items; 4 KB for
+Ollama) has the model search the items instead, which takes one more reply.
+
+Ollama's context window has to hold the instructions, the item list, the
+page and the reply, and it cuts off what doesn't fit. Its default on
+machines with less than 24 GB of video memory, 4096 tokens, is too small
+for most pages. Set `OLLAMA_CONTEXT_LENGTH=16384` on the Ollama server, or
+32768 for long pages.
 
 Public recipe links of other mise servers import without a model too. The
 other server must be reachable from the internet on port 80 or 443 (the

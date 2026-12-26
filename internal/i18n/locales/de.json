@@ -892,7 +892,7 @@
   "ai.tool.fetchPage": "Rezeptseiten lesen",
   "ai.tool.fetchPageNote": "Weitere Seiten der Rezept-Website öffnen, etwa eine Druckansicht",
   "ai.tool.searchItems": "Deine Artikel nachschlagen",
-  "ai.tool.searchItemsNote": "Zutaten deinen vorhandenen Artikeln zuordnen",
+  "ai.tool.searchItemsNote": "Zutaten deinen vorhandenen Artikeln zuordnen. Jeder KI-Import sendet deine ganze Artikelliste an den KI-Anbieter",
   "ai.tool.createItem": "Neue Artikel vorschlagen",
   "ai.tool.createItemNote": "Fehlende Artikel vorschlagen; sie werden erst beim Speichern angelegt",
   "ai.tool.createRecipe": "Rezepte anlegen",

@@ -892,7 +892,7 @@
   "ai.tool.fetchPage": "Read recipe web pages",
   "ai.tool.fetchPageNote": "Open other pages of the recipe's site, such as a print view",
   "ai.tool.searchItems": "Look up your grocery items",
-  "ai.tool.searchItemsNote": "Match ingredients to items you already have",
+  "ai.tool.searchItemsNote": "Match ingredients to items you already have. Every AI import sends your whole item list to the AI provider",
   "ai.tool.createItem": "Suggest new grocery items",
   "ai.tool.createItemNote": "Propose items that don't exist yet; they're added only when you save",
   "ai.tool.createRecipe": "Create recipes",

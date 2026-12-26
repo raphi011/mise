@@ -126,6 +126,16 @@ func TestHouseholdIsolation(t *testing.T) {
 				}
 			}
 
+			if items, err := s.Items(ctx, sc, 50); err != nil || len(items) != 4 {
+				t.Errorf("Items: %d items, %v", len(items), err)
+			} else {
+				for _, it := range items {
+					if it.ID == other.open.ItemID || it.ID == other.inCart.ItemID {
+						t.Errorf("Items returned the other household's %s", it.Name)
+					}
+				}
+			}
+
 			if byID, err := s.ItemsByID(ctx, sc, []uuid.UUID{other.open.ItemID, other.inCart.ItemID}); err != nil || len(byID) != 0 {
 				t.Errorf("ItemsByID returned the other household's items: %v, %v", byID, err)
 			}

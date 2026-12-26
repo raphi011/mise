@@ -289,7 +289,7 @@ func (s *Service) importJob(ctx context.Context, sc store.Scoped, job Job, lang 
 	if err != nil {
 		return Draft{}, err
 	}
-	return s.runLoop(ctx, sc, m, loopInput{SourceURL: res.URL, Title: page.Title, Text: page.Text,
+	return s.runLoop(ctx, sc, m, loopInput{SourceURL: res.URL, Title: page.Title, HTML: res.Body, Text: page.Text,
 		Lang: amountLang(page.Lang, lang), Perms: perms}, p)
 }
 
